@@ -45,6 +45,12 @@ const configSchema = Joi.object({
   SUBSCRIPTION_URL: Joi.string()
     .uri({ scheme: ['https'] })
     .default('https://t.me/tribute/app?startapp=sWi7'),
+  // Stream materials sent by the bot; empty file keeps the feature off
+  MATERIALS_FILE: Joi.string().optional().allow('').default(''),
+  MATERIALS_REPLY_FILE: Joi.string().optional().allow('').default(''),
+  MATERIALS_FILE_NAME: Joi.string().default('Задачи и промпт для проверки.pdf'),
+  MATERIALS_EVENT: Joi.string().default('materials'),
+  MATERIALS_START: Joi.string().default('materials'),
 });
 
 // Validate environment variables
@@ -112,6 +118,14 @@ export const config = {
     whitelistPath: envVars.MINECRAFT_WHITELIST_PATH as string,
     host: envVars.MINECRAFT_HOST as string,
     port: envVars.MINECRAFT_PORT as number,
+  },
+  materials: {
+    file: envVars.MATERIALS_FILE as string,
+    replyFile: envVars.MATERIALS_REPLY_FILE as string,
+    fileName: envVars.MATERIALS_FILE_NAME as string,
+    event: envVars.MATERIALS_EVENT as string,
+    startPayload: envVars.MATERIALS_START as string,
+    joinUrl: envVars.SUBSCRIPTION_URL as string,
   },
   crmBridge: {
     url: envVars.CRM_BRIDGE_URL as string,
