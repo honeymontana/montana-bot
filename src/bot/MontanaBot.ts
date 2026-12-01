@@ -9,6 +9,7 @@ import { DiscordService } from '../services/DiscordService';
 import { MinecraftRepository } from '../repositories/MinecraftRepository';
 import { MinecraftService } from '../services/MinecraftService';
 import { attachCrmBridge, CrmBridge } from '../services/CrmBridge';
+import { StreamMaterials } from '../services/StreamMaterials';
 import { testConnection } from '../database/connection';
 import { UserToRemove } from '../types';
 
@@ -27,6 +28,7 @@ export class MontanaBot {
   /** userId -> deadline for sending a Minecraft nickname */
   private pendingNicknameInput = new Map<number, number>();
   private syncInterval: NodeJS.Timeout | null = null;
+  private materials: StreamMaterials | null = null;
   private discordSyncInterval: NodeJS.Timeout | null = null;
 
   constructor() {
@@ -34,10 +36,13 @@ export class MontanaBot {
       polling: config.bot.polling,
     });
 
+    this.materials = StreamMaterials.fromSettings(this.bot, config.materials);
+    if (this.materials) log.info('Stream materials enabled');
+
     // GigaCRM funnel links and buttons go to the CRM; everything else stays here.
     const crmBridge = CrmBridge.fromSettings(config.crmBridge);
     if (crmBridge) {
-      attachCrmBridge(this.bot, crmBridge);
+      attachCrmBridge(this.bot, crmBridge, (update) => this.sendMaterialsForButton(update));
       log.info('CRM funnel bridge enabled');
     }
 
@@ -249,6 +254,26 @@ export class MontanaBot {
     });
   }
 
+  /** A CRM "materials" button: the CRM records the click, the bot sends the file. */
+  private sendMaterialsForButton(update: TelegramBot.Update): void {
+    const query = update.callback_query;
+    if (!this.materials || !query || !this.materials.isRequestButton(query.data)) return;
+    const chatId = query.message?.chat.id ?? query.from.id;
+    void this.sendMaterials(chatId);
+  }
+
+  private async sendMaterials(chatId: number): Promise<void> {
+    if (!this.materials) return;
+    try {
+      await this.materials.send(chatId);
+    } catch (error) {
+      log.error('Failed to send stream materials', {
+        chatId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
   private async handleStart(msg: TelegramBot.Message, deepLinkParam?: string): Promise<void> {
     const chatId = msg.chat.id;
     const userId = msg.from?.id;
@@ -269,6 +294,11 @@ export class MontanaBot {
     // Handle deep link parameters
     if (deepLinkParam) {
       log.info('Deep link accessed', { userId, param: deepLinkParam });
+
+      if (this.materials?.isRequestStart(deepLinkParam)) {
+        await this.sendMaterials(chatId);
+        return;
+      }
 
       // Discord link action
       if (deepLinkParam === 'discord' || deepLinkParam === 'linkdiscord') {

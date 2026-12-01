@@ -130,13 +130,19 @@ export class CrmBridge {
  * If GigaCRM is unavailable, a funnel /start falls back to the regular welcome
  * (with the subscription link) and a funnel button gets a short notice.
  */
-export function attachCrmBridge(bot: BridgeBot, bridge: CrmBridge): void {
+export function attachCrmBridge(
+  bot: BridgeBot,
+  bridge: CrmBridge,
+  onForward?: (update: TelegramBot.Update) => void
+): void {
   const processUpdate: UpdateProcessor = bot.processUpdate.bind(bot);
   bot.processUpdate = (update: TelegramBot.Update): void => {
     if (!bridge.matches(update)) {
       processUpdate(update);
       return;
     }
+    // Local work for a CRM update (e.g. sending a file) must not wait for the CRM.
+    onForward?.(update);
     void bridge
       .forward(update)
       .then(async (delivered) => {
