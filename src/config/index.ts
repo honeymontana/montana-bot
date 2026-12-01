@@ -27,6 +27,20 @@ const configSchema = Joi.object({
   DISCORD_GUILD_ID: Joi.string().optional().default(''),
   DISCORD_MEMBER_ROLE_ID: Joi.string().optional().default(''),
   DISCORD_INVITE_URL: Joi.string().optional().default(''),
+  MINECRAFT_ENABLED: Joi.boolean().default(false),
+  MINECRAFT_CONTAINER: Joi.string().default('minecraft'),
+  MINECRAFT_WHITELIST_PATH: Joi.string().default('/root/minecraft/data/whitelist.json'),
+  MINECRAFT_HOST: Joi.string().optional().default(''),
+  MINECRAFT_PORT: Joi.number().default(25565),
+  // GigaCRM funnel bridge: empty URL or secret keeps the bridge disabled
+  CRM_BRIDGE_URL: Joi.string()
+    .uri({ scheme: ['https'] })
+    .optional()
+    .allow('')
+    .default(''),
+  CRM_BRIDGE_SECRET: Joi.string().optional().allow('').default(''),
+  CRM_BRIDGE_START_PREFIXES: Joi.string().optional().allow('').default('f_'),
+  CRM_BRIDGE_CALLBACK_PREFIXES: Joi.string().optional().allow('').default('e:'),
 });
 
 // Validate environment variables
@@ -86,6 +100,19 @@ export const config = {
     guildId: envVars.DISCORD_GUILD_ID as string,
     memberRoleId: envVars.DISCORD_MEMBER_ROLE_ID as string,
     inviteUrl: envVars.DISCORD_INVITE_URL as string,
+  },
+  minecraft: {
+    enabled: envVars.MINECRAFT_ENABLED as boolean,
+    container: envVars.MINECRAFT_CONTAINER as string,
+    whitelistPath: envVars.MINECRAFT_WHITELIST_PATH as string,
+    host: envVars.MINECRAFT_HOST as string,
+    port: envVars.MINECRAFT_PORT as number,
+  },
+  crmBridge: {
+    url: envVars.CRM_BRIDGE_URL as string,
+    secret: envVars.CRM_BRIDGE_SECRET as string,
+    startPrefixes: envVars.CRM_BRIDGE_START_PREFIXES as string,
+    callbackPrefixes: envVars.CRM_BRIDGE_CALLBACK_PREFIXES as string,
   },
 };
 

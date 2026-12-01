@@ -131,3 +131,19 @@ export interface DiscordRoleSyncResult {
   removed: number;
   errors: number;
 }
+
+export interface MinecraftLink {
+  id: string;
+  telegram_id: number;
+  minecraft_uuid: string;
+  minecraft_nickname: string;
+  is_whitelisted: boolean;
+  linked_at?: Date;
+  updated_at?: Date;
+  removed_at?: Date | null;
+}
+
+export interface MinecraftProfile {
+  uuid: string;
+  nickname: string;
+}

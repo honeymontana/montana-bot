@@ -1,0 +1,211 @@
+import TelegramBot from 'node-telegram-bot-api';
+import { AxiosInstance } from 'axios';
+import { attachCrmBridge, CrmBridge } from '../../services/CrmBridge';
+
+const URL = 'https://crm.example.test/api/v1/telegram/bot-1';
+
+function startUpdate(text: string, chatType = 'private', updateId = 100): TelegramBot.Update {
+  return {
+    update_id: updateId,
+    message: {
+      message_id: 1,
+      date: 0,
+      text,
+      chat: { id: 42, type: chatType as TelegramBot.ChatType },
+      from: { id: 42, is_bot: false, first_name: 'Nick' },
+    },
+  };
+}
+
+function callbackUpdate(data: string, updateId = 200): TelegramBot.Update {
+  return {
+    update_id: updateId,
+    callback_query: {
+      id: 'cb-1',
+      chat_instance: 'ci',
+      data,
+      from: { id: 42, is_bot: false, first_name: 'Nick' },
+    },
+  };
+}
+
+function httpReturning(...statuses: Array<number | Error>): {
+  http: AxiosInstance;
+  post: jest.Mock;
+} {
+  const post = jest.fn();
+  for (const status of statuses) {
+    if (status instanceof Error) post.mockRejectedValueOnce(status);
+    else post.mockResolvedValueOnce({ status });
+  }
+  return { http: { post } as unknown as AxiosInstance, post };
+}
+
+function bridge(http?: AxiosInstance): CrmBridge {
+  return new CrmBridge(
+    {
+      url: URL,
+      secret: 's3cret',
+      startPrefixes: ['f_'],
+      callbackPrefixes: ['e:'],
+      attempts: 3,
+      timeoutMs: 100,
+    },
+    http
+  );
+}
+
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+describe('CrmBridge.matches', () => {
+  const crm = bridge(httpReturning().http);
+
+  it('takes funnel start links and CRM buttons', () => {
+    expect(crm.matches(startUpdate('/start f_98a06de5-39c6-4f4f-9b50-fc8de7b8ffc8'))).toBe(true);
+    expect(crm.matches(callbackUpdate('e:enrollment-1:interested'))).toBe(true);
+  });
+
+  it('leaves the bot its own commands, deep links and buttons', () => {
+    for (const text of [
+      '/start',
+      '/start ref_123',
+      '/start discord',
+      '/status',
+      'f_123',
+      '/start f_1 extra',
+    ]) {
+      expect(crm.matches(startUpdate(text))).toBe(false);
+    }
+    for (const data of ['mc_menu', 'mc_link', 'discord_link', 'discord_unlink', '']) {
+      expect(crm.matches(callbackUpdate(data))).toBe(false);
+    }
+  });
+
+  it('ignores funnel links outside private chats', () => {
+    expect(crm.matches(startUpdate('/start f_1', 'supergroup'))).toBe(false);
+  });
+
+  it('ignores updates without message or callback', () => {
+    expect(crm.matches({ update_id: 1 } as TelegramBot.Update)).toBe(false);
+  });
+});
+
+describe('CrmBridge.fromSettings', () => {
+  it('stays disabled without url or secret', () => {
+    expect(
+      CrmBridge.fromSettings({ url: '', secret: 'x', startPrefixes: 'f_', callbackPrefixes: 'e:' })
+    ).toBeNull();
+    expect(
+      CrmBridge.fromSettings({ url: URL, secret: '', startPrefixes: 'f_', callbackPrefixes: 'e:' })
+    ).toBeNull();
+  });
+
+  it('never treats an empty prefix as match-everything', () => {
+    const crm = CrmBridge.fromSettings({
+      url: URL,
+      secret: 'x',
+      startPrefixes: ' , ',
+      callbackPrefixes: 'e:',
+    });
+    expect(crm).not.toBeNull();
+    expect(crm!.matches(startUpdate('/start anything'))).toBe(false);
+    expect(crm!.matches(callbackUpdate('mc_menu'))).toBe(false);
+  });
+
+  it('refuses plain http', () => {
+    expect(() =>
+      CrmBridge.fromSettings({
+        url: 'http://crm.example.test/x',
+        secret: 'x',
+        startPrefixes: 'f_',
+        callbackPrefixes: '',
+      })
+    ).toThrow('https');
+  });
+});
+
+describe('CrmBridge.forward', () => {
+  it('posts the raw update with the shared secret', async () => {
+    const { http, post } = httpReturning(200);
+    const update = startUpdate('/start f_1');
+    await expect(bridge(http).forward(update)).resolves.toBe(true);
+    expect(post).toHaveBeenCalledTimes(1);
+    const [url, body, options] = post.mock.calls[0];
+    expect(url).toBe(URL);
+    expect(body).toBe(update);
+    expect(options.headers['X-Telegram-Bot-Api-Secret-Token']).toBe('s3cret');
+    expect(options.maxRedirects).toBe(0);
+  });
+
+  it('does not retry a rejected secret', async () => {
+    const { http, post } = httpReturning(403, 200);
+    await expect(bridge(http).forward(startUpdate('/start f_1'))).resolves.toBe(false);
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it('retries server errors and network failures', async () => {
+    const { http, post } = httpReturning(502, new Error('ECONNRESET'), 200);
+    await expect(bridge(http).forward(startUpdate('/start f_1'))).resolves.toBe(true);
+    expect(post).toHaveBeenCalledTimes(3);
+  });
+
+  it('gives up after the last attempt', async () => {
+    const { http, post } = httpReturning(500, 500, 500);
+    await expect(bridge(http).forward(startUpdate('/start f_1'))).resolves.toBe(false);
+    expect(post).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('attachCrmBridge', () => {
+  function fakeBot() {
+    const original = jest.fn();
+    const answerCallbackQuery = jest.fn().mockResolvedValue(true);
+    const bot = { processUpdate: original, answerCallbackQuery } as unknown as TelegramBot;
+    return { bot, original, answerCallbackQuery };
+  }
+
+  it('passes ordinary updates to the bot synchronously', () => {
+    const { bot, original } = fakeBot();
+    const { http, post } = httpReturning();
+    attachCrmBridge(bot, bridge(http));
+    const update = startUpdate('/status');
+    bot.processUpdate(update);
+    expect(original).toHaveBeenCalledWith(update);
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it('hands funnel updates to the CRM only', async () => {
+    const { bot, original } = fakeBot();
+    const { http, post } = httpReturning(200);
+    attachCrmBridge(bot, bridge(http));
+    bot.processUpdate(startUpdate('/start f_1'));
+    await flush();
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(original).not.toHaveBeenCalled();
+  });
+
+  it('falls back to the regular welcome when the CRM is unavailable', async () => {
+    const { bot, original } = fakeBot();
+    const { http } = httpReturning(403);
+    attachCrmBridge(bot, bridge(http));
+    const update = startUpdate('/start f_1');
+    bot.processUpdate(update);
+    await flush();
+    await flush();
+    expect(original).toHaveBeenCalledWith(update);
+  });
+
+  it('answers a CRM button itself when the CRM is unavailable', async () => {
+    const { bot, original, answerCallbackQuery } = fakeBot();
+    const { http } = httpReturning(403);
+    attachCrmBridge(bot, bridge(http));
+    bot.processUpdate(callbackUpdate('e:enrollment-1:interested'));
+    await flush();
+    await flush();
+    expect(original).not.toHaveBeenCalled();
+    expect(answerCallbackQuery).toHaveBeenCalledWith(
+      'cb-1',
+      expect.objectContaining({ text: expect.any(String) })
+    );
+  });
+});
