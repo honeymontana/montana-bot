@@ -321,7 +321,7 @@ export class MontanaBot {
 
     // Add subscription link if user doesn't have access
     if (!isInMainGroup) {
-      welcomeMessage += `\n\nКупить подписку: https://t.me/tribute/app?startapp=sjem`;
+      welcomeMessage += `\n\nКупить подписку: ${config.telegram.subscriptionUrl}`;
     }
 
     const menuButtons: TelegramBot.InlineKeyboardButton[][] = [];
@@ -1630,7 +1630,7 @@ export class MontanaBot {
     return (
       `⛏️ Minecraft-сервер доступен только участникам Montana.\n\n` +
       `❌ Активной подписки не найдено.\n\n` +
-      `Купить подписку: https://t.me/tribute/app?startapp=sjem\n` +
+      `Купить подписку: ${config.telegram.subscriptionUrl}\n` +
       `После оформления вернитесь и нажмите /minecraft`
     );
   }

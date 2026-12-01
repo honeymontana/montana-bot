@@ -41,6 +41,10 @@ const configSchema = Joi.object({
   CRM_BRIDGE_SECRET: Joi.string().optional().allow('').default(''),
   CRM_BRIDGE_START_PREFIXES: Joi.string().optional().allow('').default('f_'),
   CRM_BRIDGE_CALLBACK_PREFIXES: Joi.string().optional().allow('').default('e:'),
+  // Tribute page shown to people without access
+  SUBSCRIPTION_URL: Joi.string()
+    .uri({ scheme: ['https'] })
+    .default('https://t.me/tribute/app?startapp=sWi7'),
 });
 
 // Validate environment variables
@@ -89,6 +93,7 @@ export const config = {
     apiHash: envVars.TELEGRAM_API_HASH as string | undefined,
     phoneNumber: envVars.TELEGRAM_PHONE_NUMBER as string | undefined,
     sessionString: envVars.TELEGRAM_SESSION_STRING as string,
+    subscriptionUrl: envVars.SUBSCRIPTION_URL as string,
   },
   logging: {
     level: envVars.LOG_LEVEL as string,
