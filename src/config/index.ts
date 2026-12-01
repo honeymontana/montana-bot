@@ -51,6 +51,9 @@ const configSchema = Joi.object({
   MATERIALS_FILE_NAME: Joi.string().default('Задачи и промпт для проверки.pdf'),
   MATERIALS_EVENT: Joi.string().default('materials'),
   MATERIALS_START: Joi.string().default('materials'),
+  // "Вступить в Montanium" as a counted CRM button; the bot answers with the payment link
+  JOIN_EVENT: Joi.string().optional().allow('').default('join'),
+  JOIN_TEXT_FILE: Joi.string().optional().allow('').default(''),
 });
 
 // Validate environment variables
@@ -126,6 +129,12 @@ export const config = {
     event: envVars.MATERIALS_EVENT as string,
     startPayload: envVars.MATERIALS_START as string,
     joinUrl: envVars.SUBSCRIPTION_URL as string,
+    joinEvent: envVars.JOIN_EVENT as string,
+  },
+  join: {
+    event: envVars.JOIN_EVENT as string,
+    textFile: envVars.JOIN_TEXT_FILE as string,
+    url: envVars.SUBSCRIPTION_URL as string,
   },
   crmBridge: {
     url: envVars.CRM_BRIDGE_URL as string,
