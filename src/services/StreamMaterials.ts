@@ -9,6 +9,10 @@ import { log } from '../utils/logger';
  * presses the CRM button with the materials event (callback e:<enrollment>:<event>),
  * or opens the deep link /start <payload>. The button is still forwarded to the
  * CRM, which records the click.
+ *
+ * After a CRM button the offer's "join" button is a CRM button of the same
+ * enrollment, so the press is counted too (see JoinButton). After the deep link
+ * there is no enrollment and the offer keeps a plain link.
  */
 export interface StreamMaterialsSettings {
   file: string;
@@ -17,12 +21,17 @@ export interface StreamMaterialsSettings {
   event: string;
   startPayload: string;
   joinUrl: string;
+  /** CRM event of the "join" button; empty keeps a plain link in the offer. */
+  joinEvent: string;
 }
 
 type MaterialsBot = Pick<TelegramBot, 'sendDocument' | 'sendMessage'>;
 
 /** A second tap within this window does not send the file again. */
 const REPEAT_WINDOW_MS = 60 * 1000;
+/** GigaCRM enrollment ids are UUIDs; anything else never goes into a button. */
+const ENROLLMENT_ID = /^[0-9a-fA-F-]{36}$/;
+export const JOIN_TEXT = 'Вступить в Montanium';
 
 export class StreamMaterials {
   private fileId: string | null = null;
@@ -57,12 +66,19 @@ export class StreamMaterials {
     );
   }
 
+  /** The enrollment of a CRM materials button, or null. */
+  enrollmentOf(data: string | undefined): string | null {
+    if (!this.isRequestButton(data)) return null;
+    const id = (data as string).split(':')[1];
+    return ENROLLMENT_ID.test(id) ? id : null;
+  }
+
   isRequestStart(payload: string | undefined): boolean {
     return !!payload && payload === this.settings.startPayload;
   }
 
   /** Sends the PDF, then the offer as a reply to it. Returns false for a repeated tap. */
-  async send(chatId: number): Promise<boolean> {
+  async send(chatId: number, enrollmentId: string | null = null): Promise<boolean> {
     const now = this.now();
     const last = this.lastSent.get(chatId);
     if (last !== undefined && now - last < REPEAT_WINDOW_MS) return false;
@@ -78,12 +94,14 @@ export class StreamMaterials {
     if (!this.fileId && sent.document?.file_id) this.fileId = sent.document.file_id;
 
     const text = fs.readFileSync(this.settings.replyFile, 'utf8').trim();
+    const join: TelegramBot.InlineKeyboardButton =
+      enrollmentId && ENROLLMENT_ID.test(enrollmentId) && this.settings.joinEvent
+        ? { text: JOIN_TEXT, callback_data: `e:${enrollmentId}:${this.settings.joinEvent}` }
+        : { text: JOIN_TEXT, url: this.settings.joinUrl };
     await this.bot.sendMessage(chatId, text, {
       reply_to_message_id: sent.message_id,
       disable_web_page_preview: true,
-      reply_markup: {
-        inline_keyboard: [[{ text: 'Вступить в Montanium', url: this.settings.joinUrl }]],
-      },
+      reply_markup: { inline_keyboard: [[join]] },
     });
     log.info('Stream materials sent', { chatId });
     return true;

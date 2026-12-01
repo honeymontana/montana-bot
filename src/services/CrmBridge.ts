@@ -128,12 +128,13 @@ export class CrmBridge {
 /**
  * Routes CRM updates to GigaCRM before node-telegram-bot-api dispatches them.
  * If GigaCRM is unavailable, a funnel /start falls back to the regular welcome
- * (with the subscription link) and a funnel button gets a short notice.
+ * (with the subscription link) and a funnel button gets a short notice, unless
+ * the bot already answered that button itself (onForward returned true).
  */
 export function attachCrmBridge(
   bot: BridgeBot,
   bridge: CrmBridge,
-  onForward?: (update: TelegramBot.Update) => void
+  onForward?: (update: TelegramBot.Update) => boolean | void
 ): void {
   const processUpdate: UpdateProcessor = bot.processUpdate.bind(bot);
   bot.processUpdate = (update: TelegramBot.Update): void => {
@@ -142,15 +143,17 @@ export function attachCrmBridge(
       return;
     }
     // Local work for a CRM update (e.g. sending a file) must not wait for the CRM.
-    onForward?.(update);
+    const handledHere = onForward?.(update) === true;
     void bridge
       .forward(update)
       .then(async (delivered) => {
         if (delivered) return;
         if (update.callback_query) {
-          await bot.answerCallbackQuery(update.callback_query.id, {
-            text: 'Не получилось открыть, попробуйте через минуту',
-          });
+          // The CRM normally acknowledges the button; without it the spinner keeps turning.
+          await bot.answerCallbackQuery(
+            update.callback_query.id,
+            handledHere ? {} : { text: 'Не получилось открыть, попробуйте через минуту' }
+          );
           return;
         }
         processUpdate(update);

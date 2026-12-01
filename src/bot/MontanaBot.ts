@@ -10,6 +10,7 @@ import { MinecraftRepository } from '../repositories/MinecraftRepository';
 import { MinecraftService } from '../services/MinecraftService';
 import { attachCrmBridge, CrmBridge } from '../services/CrmBridge';
 import { StreamMaterials } from '../services/StreamMaterials';
+import { JoinButton } from '../services/JoinButton';
 import { testConnection } from '../database/connection';
 import { UserToRemove } from '../types';
 
@@ -29,6 +30,7 @@ export class MontanaBot {
   private pendingNicknameInput = new Map<number, number>();
   private syncInterval: NodeJS.Timeout | null = null;
   private materials: StreamMaterials | null = null;
+  private join: JoinButton | null = null;
   private discordSyncInterval: NodeJS.Timeout | null = null;
 
   constructor() {
@@ -42,7 +44,8 @@ export class MontanaBot {
     // GigaCRM funnel links and buttons go to the CRM; everything else stays here.
     const crmBridge = CrmBridge.fromSettings(config.crmBridge);
     if (crmBridge) {
-      attachCrmBridge(this.bot, crmBridge, (update) => this.sendMaterialsForButton(update));
+      this.join = config.join.event ? new JoinButton(this.bot, config.join) : null;
+      attachCrmBridge(this.bot, crmBridge, (update) => this.answerCrmButton(update));
       log.info('CRM funnel bridge enabled');
     }
 
@@ -254,20 +257,43 @@ export class MontanaBot {
     });
   }
 
-  /** A CRM "materials" button: the CRM records the click, the bot sends the file. */
-  private sendMaterialsForButton(update: TelegramBot.Update): void {
+  /**
+   * CRM buttons the bot answers itself; the CRM still records the press.
+   * Returns true when the bot answered, so a CRM outage shows no error.
+   */
+  private answerCrmButton(update: TelegramBot.Update): boolean {
     const query = update.callback_query;
-    if (!this.materials || !query || !this.materials.isRequestButton(query.data)) return;
+    if (!query) return false;
     const chatId = query.message?.chat.id ?? query.from.id;
-    void this.sendMaterials(chatId);
+    if (this.materials?.isRequestButton(query.data)) {
+      void this.sendMaterials(chatId, this.materials.enrollmentOf(query.data));
+      return true;
+    }
+    if (this.join?.isRequest(query.data)) {
+      void this.sendJoinLink(chatId);
+      return true;
+    }
+    return false;
   }
 
-  private async sendMaterials(chatId: number): Promise<void> {
+  private async sendMaterials(chatId: number, enrollmentId: string | null = null): Promise<void> {
     if (!this.materials) return;
     try {
-      await this.materials.send(chatId);
+      await this.materials.send(chatId, this.join ? enrollmentId : null);
     } catch (error) {
       log.error('Failed to send stream materials', {
+        chatId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  private async sendJoinLink(chatId: number): Promise<void> {
+    if (!this.join) return;
+    try {
+      await this.join.send(chatId);
+    } catch (error) {
+      log.error('Failed to send the Montanium join link', {
         chatId,
         error: error instanceof Error ? error.message : String(error),
       });
@@ -1451,7 +1477,10 @@ export class MontanaBot {
         `Discord аккаунт отвязан\n\nВы можете привязать другой аккаунт командой:\n/discord ваш_ник`
       );
 
-      log.info('Discord account unlinked', { telegramId: userId, discordId: existingLink.discord_id });
+      log.info('Discord account unlinked', {
+        telegramId: userId,
+        discordId: existingLink.discord_id,
+      });
       return;
     }
 
