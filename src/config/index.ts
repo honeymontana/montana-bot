@@ -27,6 +27,11 @@ const configSchema = Joi.object({
   DISCORD_GUILD_ID: Joi.string().optional().default(''),
   DISCORD_MEMBER_ROLE_ID: Joi.string().optional().default(''),
   DISCORD_INVITE_URL: Joi.string().optional().default(''),
+  MINECRAFT_ENABLED: Joi.boolean().default(false),
+  MINECRAFT_CONTAINER: Joi.string().default('minecraft'),
+  MINECRAFT_WHITELIST_PATH: Joi.string().default('/root/minecraft/data/whitelist.json'),
+  MINECRAFT_HOST: Joi.string().optional().default(''),
+  MINECRAFT_PORT: Joi.number().default(25565),
 });
 
 // Validate environment variables
@@ -86,6 +91,13 @@ export const config = {
     guildId: envVars.DISCORD_GUILD_ID as string,
     memberRoleId: envVars.DISCORD_MEMBER_ROLE_ID as string,
     inviteUrl: envVars.DISCORD_INVITE_URL as string,
+  },
+  minecraft: {
+    enabled: envVars.MINECRAFT_ENABLED as boolean,
+    container: envVars.MINECRAFT_CONTAINER as string,
+    whitelistPath: envVars.MINECRAFT_WHITELIST_PATH as string,
+    host: envVars.MINECRAFT_HOST as string,
+    port: envVars.MINECRAFT_PORT as number,
   },
 };
 

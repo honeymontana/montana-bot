@@ -6,8 +6,13 @@ import { GroupRepository } from '../repositories/GroupRepository';
 import { UserRepository } from '../repositories/UserRepository';
 import { DiscordRepository } from '../repositories/DiscordRepository';
 import { DiscordService } from '../services/DiscordService';
+import { MinecraftRepository } from '../repositories/MinecraftRepository';
+import { MinecraftService } from '../services/MinecraftService';
 import { testConnection } from '../database/connection';
 import { UserToRemove } from '../types';
+
+/** How long the bot waits for a nickname after the button is pressed */
+const NICKNAME_PROMPT_TTL_MS = 5 * 60 * 1000;
 
 export class MontanaBot {
   private bot: TelegramBot;
@@ -16,6 +21,10 @@ export class MontanaBot {
   private userRepo: UserRepository;
   private discordRepo: DiscordRepository;
   private discordService: DiscordService | null = null;
+  private minecraftRepo: MinecraftRepository;
+  private minecraftService: MinecraftService;
+  /** userId -> deadline for sending a Minecraft nickname */
+  private pendingNicknameInput = new Map<number, number>();
   private syncInterval: NodeJS.Timeout | null = null;
   private discordSyncInterval: NodeJS.Timeout | null = null;
 
@@ -28,6 +37,8 @@ export class MontanaBot {
     this.groupRepo = new GroupRepository();
     this.userRepo = new UserRepository();
     this.discordRepo = new DiscordRepository();
+    this.minecraftRepo = new MinecraftRepository();
+    this.minecraftService = new MinecraftService();
   }
 
   /**
@@ -123,6 +134,14 @@ export class MontanaBot {
       }
     });
 
+    // Free-text reply to the Minecraft nickname prompt
+    this.bot.on('message', async (msg) => {
+      if (msg.chat.type !== 'private') return;
+      if (!msg.text || msg.text.startsWith('/')) return;
+      if (!msg.from || !this.pendingNicknameInput.has(msg.from.id)) return;
+      await this.handleNicknameInput(msg);
+    });
+
     // Command: /start with deep link support
     this.bot.onText(/^\/start(?:\s+(.+))?$/, async (msg, match) => {
       await this.handleStart(msg, match?.[1]);
@@ -194,6 +213,10 @@ export class MontanaBot {
     });
 
     // Handle join requests
+    this.bot.onText(/^\/minecraft/, async (msg) => {
+      await this.handleMinecraft(msg);
+    });
+
     this.bot.on('chat_join_request', async (request) => {
       await this.handleJoinRequest(request);
     });
@@ -280,7 +303,7 @@ export class MontanaBot {
 Я автоматически управляю доступом к чатам на основе вашей подписки в группе Montana.
 
 Доступные команды:
-/status - Проверить ваш статус подписки${config.discord.enabled ? '\n/discord - Подключить Discord' : ''}
+/status - Проверить ваш статус подписки${config.discord.enabled ? '\n/discord - Подключить Discord' : ''}${config.minecraft.enabled ? '\n/minecraft - Доступ на Minecraft-сервер' : ''}
 
 Как это работает:
 1. Состоите в Montana - автоматически одобряется заявка на вступление в чат
@@ -293,7 +316,21 @@ export class MontanaBot {
       welcomeMessage += `\n\nКупить подписку: https://t.me/tribute/app?startapp=sjem`;
     }
 
-    await this.bot.sendMessage(chatId, welcomeMessage.trim());
+    const menuButtons: TelegramBot.InlineKeyboardButton[][] = [];
+
+    if (config.minecraft.enabled) {
+      menuButtons.push([{ text: '⛏️ Minecraft-сервер', callback_data: 'mc_menu' }]);
+    }
+
+    if (config.discord.enabled) {
+      menuButtons.push([{ text: '🎮 Подключить Discord', callback_data: 'discord_link' }]);
+    }
+
+    await this.bot.sendMessage(
+      chatId,
+      welcomeMessage.trim(),
+      menuButtons.length > 0 ? { reply_markup: { inline_keyboard: menuButtons } } : undefined
+    );
   }
 
   private async handleStatus(msg: TelegramBot.Message): Promise<void> {
@@ -992,6 +1029,10 @@ export class MontanaBot {
       commands.push({ command: 'discord', description: 'Discord интеграция и статус' });
     }
 
+    if (config.minecraft.enabled) {
+      commands.push({ command: 'minecraft', description: 'Доступ на Minecraft-сервер' });
+    }
+
     const adminCommands: TelegramBot.BotCommand[] = [
       ...commands,
       { command: 'sync', description: '[Admin] Синхронизировать членство' },
@@ -1517,6 +1558,235 @@ export class MontanaBot {
   /**
    * Handle callback queries from inline buttons
    */
+  /**
+   * Handle /minecraft — shows whitelist status and the action menu.
+   * Access is granted only to active subscribers (members of the main group).
+   */
+  private async handleMinecraft(msg: TelegramBot.Message, overrideUserId?: number): Promise<void> {
+    const chatId = msg.chat.id;
+    const userId = overrideUserId ?? msg.from?.id;
+
+    if (!userId) return;
+
+    if (!config.minecraft.enabled) {
+      await this.bot.sendMessage(chatId, '❌ Minecraft-сервер сейчас недоступен.');
+      return;
+    }
+
+    const { isInMainGroup } = await this.membershipService.checkMainGroupMembership(userId);
+
+    if (!isInMainGroup) {
+      await this.bot.sendMessage(chatId, this.minecraftNoSubscriptionMessage());
+      return;
+    }
+
+    const link = await this.minecraftRepo.findByTelegramId(userId);
+    const address = this.minecraftService.address;
+
+    if (link && link.is_whitelisted) {
+      let message = `⛏️ Minecraft-сервер\n\n`;
+      message += `✅ Доступ открыт\n`;
+      message += `Ваш ник: ${this.escapeMarkdown(link.minecraft_nickname)}\n`;
+
+      if (address) {
+        message += `Адрес сервера: ${address}\n`;
+      }
+
+      message += `\nВход только с лицензионного аккаунта — того же, чей ник в списке.`;
+
+      await this.bot.sendMessage(chatId, message, {
+        reply_markup: {
+          inline_keyboard: [
+            [{ text: 'Изменить ник', callback_data: 'mc_link' }],
+            [{ text: 'Убрать из вайтлиста', callback_data: 'mc_unlink' }],
+          ],
+        },
+      });
+      return;
+    }
+
+    let message = `⛏️ Minecraft-сервер\n\n`;
+    message += `✅ Подписка активна — доступ можно получить.\n\n`;
+    message += `Нажмите кнопку ниже и пришлите свой ник в Minecraft.\n`;
+    message += `Ник добавится в вайтлист сервера.\n\n`;
+    message += `⚠️ Сервер принимает только лицензионные аккаунты.`;
+
+    await this.bot.sendMessage(chatId, message, {
+      reply_markup: {
+        inline_keyboard: [[{ text: 'Добавить свой ник', callback_data: 'mc_link' }]],
+      },
+    });
+  }
+
+  private minecraftNoSubscriptionMessage(): string {
+    return (
+      `⛏️ Minecraft-сервер доступен только участникам Montana.\n\n` +
+      `❌ Активной подписки не найдено.\n\n` +
+      `Купить подписку: https://t.me/tribute/app?startapp=sjem\n` +
+      `После оформления вернитесь и нажмите /minecraft`
+    );
+  }
+
+  private async promptForNickname(chatId: number, userId: number): Promise<void> {
+    this.pendingNicknameInput.set(userId, Date.now() + NICKNAME_PROMPT_TTL_MS);
+
+    await this.bot.sendMessage(
+      chatId,
+      `Пришлите ваш ник в Minecraft одним сообщением.\n\n` +
+        `Ник должен совпадать с аккаунтом Minecraft — от 3 до 16 символов, ` +
+        `латиница, цифры и подчёркивание.`
+    );
+  }
+
+  /**
+   * Processes the nickname sent after the prompt: verifies the subscription
+   * again, checks the account exists at Mojang (which is what makes it
+   * licensed) and puts it into the server whitelist.
+   */
+  private async handleNicknameInput(msg: TelegramBot.Message): Promise<void> {
+    const chatId = msg.chat.id;
+    const userId = msg.from?.id;
+    const nickname = msg.text?.trim();
+
+    if (!userId || !nickname) return;
+
+    const deadline = this.pendingNicknameInput.get(userId);
+    this.pendingNicknameInput.delete(userId);
+
+    if (!deadline) return;
+
+    if (!config.minecraft.enabled) {
+      await this.bot.sendMessage(chatId, '❌ Minecraft-сервер сейчас недоступен.');
+      return;
+    }
+
+    if (Date.now() > deadline) {
+      await this.bot.sendMessage(chatId, 'Время ожидания истекло. Нажмите /minecraft ещё раз.');
+      return;
+    }
+
+    try {
+      // Re-check at the moment of the grant: the subscription could have ended
+      // between opening the menu and sending the nickname
+      const { isInMainGroup } = await this.membershipService.checkMainGroupMembership(userId);
+
+      if (!isInMainGroup) {
+        await this.bot.sendMessage(chatId, this.minecraftNoSubscriptionMessage());
+        return;
+      }
+
+      if (!this.minecraftService.isValidNickname(nickname)) {
+        await this.bot.sendMessage(
+          chatId,
+          `❌ Это не похоже на ник Minecraft.\n\n` +
+            `Допустимы 3-16 символов: латиница, цифры и подчёркивание.\n` +
+            `Попробуйте ещё раз: /minecraft`
+        );
+        return;
+      }
+
+      let profile;
+      try {
+        profile = await this.minecraftService.resolveProfile(nickname);
+      } catch {
+        await this.bot.sendMessage(
+          chatId,
+          '❌ Сервис Mojang сейчас не отвечает. Попробуйте через несколько минут: /minecraft'
+        );
+        return;
+      }
+
+      if (!profile) {
+        await this.bot.sendMessage(
+          chatId,
+          `❌ Аккаунт «${this.escapeMarkdown(nickname)}» не найден у Mojang.\n\n` +
+            `Сервер пускает только лицензионные аккаунты. Проверьте написание ника ` +
+            `в лаунчере и попробуйте снова: /minecraft`
+        );
+        return;
+      }
+
+      const owner = await this.minecraftRepo.findByUuid(profile.uuid);
+
+      if (owner && owner.telegram_id !== userId) {
+        await this.bot.sendMessage(
+          chatId,
+          '❌ Этот аккаунт Minecraft уже привязан к другому пользователю.'
+        );
+        log.warn('Minecraft nickname already linked to another user', {
+          userId,
+          nickname: profile.nickname,
+        });
+        return;
+      }
+
+      // Switching nickname: drop the previous one from the whitelist first
+      const current = await this.minecraftRepo.findByTelegramId(userId);
+
+      if (current && current.is_whitelisted && current.minecraft_uuid !== profile.uuid) {
+        await this.minecraftService.removeFromWhitelist(current.minecraft_uuid);
+      }
+
+      await this.minecraftService.addToWhitelist(profile);
+      await this.minecraftRepo.upsert(userId, profile.uuid, profile.nickname);
+
+      const address = this.minecraftService.address;
+      let message = `✅ Готово! Ник ${this.escapeMarkdown(profile.nickname)} добавлен в вайтлист.\n\n`;
+
+      if (address) {
+        message += `Адрес сервера: ${address}\n`;
+      }
+
+      message += `Заходите с того же лицензионного аккаунта.`;
+
+      if (!(await this.minecraftService.isServerRunning())) {
+        message += `\n\n⚠️ Сервер сейчас выключен — доступ появится, когда его запустят.`;
+      }
+
+      await this.bot.sendMessage(chatId, message);
+
+      log.info('Minecraft whitelist granted', {
+        userId,
+        nickname: profile.nickname,
+        uuid: profile.uuid,
+      });
+    } catch (error) {
+      log.error('Failed to process Minecraft nickname', { userId, nickname, error });
+      await this.bot.sendMessage(
+        chatId,
+        '❌ Не удалось добавить ник в вайтлист. Попробуйте позже или напишите администратору.'
+      );
+    }
+  }
+
+  private async handleMinecraftUnlink(chatId: number, userId: number): Promise<void> {
+    try {
+      const link = await this.minecraftRepo.findByTelegramId(userId);
+
+      if (!link || !link.is_whitelisted) {
+        await this.bot.sendMessage(chatId, 'У вас нет ника в вайтлисте.');
+        return;
+      }
+
+      await this.minecraftService.removeFromWhitelist(link.minecraft_uuid);
+      await this.minecraftRepo.markRevoked(userId);
+
+      await this.bot.sendMessage(
+        chatId,
+        `Ник ${this.escapeMarkdown(link.minecraft_nickname)} убран из вайтлиста.\n\n` +
+          `Вернуть доступ можно в любой момент: /minecraft`
+      );
+
+      log.info('Minecraft whitelist revoked by user', {
+        userId,
+        nickname: link.minecraft_nickname,
+      });
+    } catch (error) {
+      log.error('Failed to remove Minecraft whitelist entry', { userId, error });
+      await this.bot.sendMessage(chatId, '❌ Не удалось убрать ник. Попробуйте позже.');
+    }
+  }
+
   private async handleCallbackQuery(query: TelegramBot.CallbackQuery): Promise<void> {
     const chatId = query.message?.chat.id;
     const userId = query.from.id;
@@ -1542,6 +1812,24 @@ export class MontanaBot {
       } else if (data === 'discord_unlink') {
         // Отвязать Discord
         await this.handleDiscord(query.message as TelegramBot.Message, 'отвязать', userId);
+      } else if (data === 'mc_menu') {
+        await this.handleMinecraft(query.message as TelegramBot.Message, userId);
+      } else if (data === 'mc_link') {
+        // A button from an older message must not bypass the kill switch
+        if (!config.minecraft.enabled) {
+          await this.bot.sendMessage(chatId, '❌ Minecraft-сервер сейчас недоступен.');
+          return;
+        }
+
+        const { isInMainGroup } = await this.membershipService.checkMainGroupMembership(userId);
+
+        if (!isInMainGroup) {
+          await this.bot.sendMessage(chatId, this.minecraftNoSubscriptionMessage());
+        } else {
+          await this.promptForNickname(chatId, userId);
+        }
+      } else if (data === 'mc_unlink') {
+        await this.handleMinecraftUnlink(chatId, userId);
       }
     } catch (error) {
       log.error('Error handling callback query', { error, userId, data });
