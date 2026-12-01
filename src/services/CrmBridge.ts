@@ -1,0 +1,159 @@
+import axios, { AxiosInstance } from 'axios';
+import TelegramBot from 'node-telegram-bot-api';
+import { log } from '../utils/logger';
+
+/**
+ * Forwards CRM funnel updates to GigaCRM.
+ *
+ * The bot keeps long polling: Telegram allows only one consumer per token, so
+ * GigaCRM must never set a webhook for this bot. Instead the bot hands over the
+ * few updates that belong to a CRM funnel (its /start links and inline buttons)
+ * and GigaCRM answers through the Bot API with the same token. Every other update
+ * is processed by the bot exactly as before.
+ */
+export interface CrmBridgeOptions {
+  /** GigaCRM endpoint for this bot: https://<crm>/api/v1/telegram/<bot id> */
+  url: string;
+  /** Shared secret sent as X-Telegram-Bot-Api-Secret-Token */
+  secret: string;
+  /** /start payload prefixes owned by GigaCRM funnels, e.g. "f_" */
+  startPrefixes: string[];
+  /** callback_data prefixes owned by GigaCRM buttons, e.g. "e:" */
+  callbackPrefixes: string[];
+  timeoutMs?: number;
+  attempts?: number;
+}
+
+export interface CrmBridgeSettings {
+  url: string;
+  secret: string;
+  startPrefixes: string;
+  callbackPrefixes: string;
+}
+
+type UpdateProcessor = (update: TelegramBot.Update) => void;
+type BridgeBot = Pick<TelegramBot, 'processUpdate' | 'answerCallbackQuery'>;
+
+const START_COMMAND = /^\/start\s+(\S+)\s*$/;
+
+function prefixes(value: string): string[] {
+  return value
+    .split(',')
+    .map((item) => item.trim())
+    .filter((item) => item.length > 0);
+}
+
+export class CrmBridge {
+  private readonly http: AxiosInstance;
+
+  constructor(
+    private readonly options: CrmBridgeOptions,
+    http?: AxiosInstance
+  ) {
+    this.http = http ?? axios.create();
+  }
+
+  /** Returns null when the bridge is not configured, leaving the bot unchanged. */
+  static fromSettings(settings: CrmBridgeSettings): CrmBridge | null {
+    if (!settings.url || !settings.secret) return null;
+    if (!settings.url.startsWith('https://')) {
+      throw new Error('CRM_BRIDGE_URL must use https');
+    }
+    const startPrefixes = prefixes(settings.startPrefixes);
+    const callbackPrefixes = prefixes(settings.callbackPrefixes);
+    if (startPrefixes.length === 0 && callbackPrefixes.length === 0) return null;
+    return new CrmBridge({
+      url: settings.url,
+      secret: settings.secret,
+      startPrefixes,
+      callbackPrefixes,
+    });
+  }
+
+  /** True when the update belongs to a CRM funnel and must not reach the bot's own handlers. */
+  matches(update: TelegramBot.Update): boolean {
+    const callback = update.callback_query;
+    if (callback) {
+      const data = callback.data ?? '';
+      return this.options.callbackPrefixes.some((prefix) => data.startsWith(prefix));
+    }
+    const message = update.message;
+    if (!message || message.chat?.type !== 'private' || !message.text) return false;
+    const command = START_COMMAND.exec(message.text);
+    if (!command) return false;
+    return this.options.startPrefixes.some((prefix) => command[1].startsWith(prefix));
+  }
+
+  /** Delivers the raw update. GigaCRM deduplicates by update_id, so retries are safe. */
+  async forward(update: TelegramBot.Update): Promise<boolean> {
+    const attempts = this.options.attempts ?? 3;
+    const timeout = this.options.timeoutMs ?? 5000;
+    for (let attempt = 1; attempt <= attempts; attempt++) {
+      try {
+        const response = await this.http.post(this.options.url, update, {
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Telegram-Bot-Api-Secret-Token': this.options.secret,
+          },
+          timeout,
+          maxRedirects: 0,
+          validateStatus: () => true,
+        });
+        if (response.status >= 200 && response.status < 300) {
+          log.info('CRM bridge delivered update', { updateId: update.update_id, attempt });
+          return true;
+        }
+        log.warn('CRM bridge rejected update', {
+          updateId: update.update_id,
+          status: response.status,
+          attempt,
+        });
+        // A wrong secret or a malformed update will not succeed on retry.
+        if (response.status < 500 && response.status !== 429) return false;
+      } catch (error) {
+        log.warn('CRM bridge request failed', {
+          updateId: update.update_id,
+          attempt,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+      if (attempt < attempts) {
+        await new Promise((resolve) => setTimeout(resolve, 400 * attempt));
+      }
+    }
+    return false;
+  }
+}
+
+/**
+ * Routes CRM updates to GigaCRM before node-telegram-bot-api dispatches them.
+ * If GigaCRM is unavailable, a funnel /start falls back to the regular welcome
+ * (with the subscription link) and a funnel button gets a short notice.
+ */
+export function attachCrmBridge(bot: BridgeBot, bridge: CrmBridge): void {
+  const processUpdate: UpdateProcessor = bot.processUpdate.bind(bot);
+  bot.processUpdate = (update: TelegramBot.Update): void => {
+    if (!bridge.matches(update)) {
+      processUpdate(update);
+      return;
+    }
+    void bridge
+      .forward(update)
+      .then(async (delivered) => {
+        if (delivered) return;
+        if (update.callback_query) {
+          await bot.answerCallbackQuery(update.callback_query.id, {
+            text: 'Не получилось открыть, попробуйте через минуту',
+          });
+          return;
+        }
+        processUpdate(update);
+      })
+      .catch((error) => {
+        log.error('CRM bridge fallback failed', {
+          updateId: update.update_id,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      });
+  };
+}

@@ -8,6 +8,7 @@ import { DiscordRepository } from '../repositories/DiscordRepository';
 import { DiscordService } from '../services/DiscordService';
 import { MinecraftRepository } from '../repositories/MinecraftRepository';
 import { MinecraftService } from '../services/MinecraftService';
+import { attachCrmBridge, CrmBridge } from '../services/CrmBridge';
 import { testConnection } from '../database/connection';
 import { UserToRemove } from '../types';
 
@@ -32,6 +33,13 @@ export class MontanaBot {
     this.bot = new TelegramBot(config.bot.token, {
       polling: config.bot.polling,
     });
+
+    // GigaCRM funnel links and buttons go to the CRM; everything else stays here.
+    const crmBridge = CrmBridge.fromSettings(config.crmBridge);
+    if (crmBridge) {
+      attachCrmBridge(this.bot, crmBridge);
+      log.info('CRM funnel bridge enabled');
+    }
 
     this.membershipService = new MembershipService(this.bot);
     this.groupRepo = new GroupRepository();
