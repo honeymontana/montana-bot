@@ -54,6 +54,33 @@ const configSchema = Joi.object({
   // "Вступить в Montanium" as a counted CRM button; the bot answers with the payment link
   JOIN_EVENT: Joi.string().optional().allow('').default('join'),
   JOIN_TEXT_FILE: Joi.string().optional().allow('').default(''),
+  // /old: personal "forever" prices from the Tribute history; an empty key keeps it off.
+  // The offer links live only in the server .env: they are cheaper than the public page.
+  TRIBUTE_API_KEY: Joi.string().optional().allow('').default(''),
+  TRIBUTE_SUBSCRIBERS_URL: Joi.string()
+    .uri({ scheme: ['https'] })
+    .default('https://tribute.tg/api/v1/subscribers'),
+  // Comma-separated Tribute links (or ids) of older Montanium subscriptions; the offer
+  // links and SUBSCRIPTION_URL count as Montanium on their own
+  MONTANIUM_TRIBUTE_LINKS: Joi.string().optional().allow('').default(''),
+  OLD_OFFER_URL: Joi.string()
+    .uri({ scheme: ['https'] })
+    .optional()
+    .allow('')
+    .default(''),
+  LOYAL_OFFER_URL: Joi.string()
+    .uri({ scheme: ['https'] })
+    .optional()
+    .allow('')
+    .default(''),
+  LOYAL_RECENT_OFFER_URL: Joi.string()
+    .uri({ scheme: ['https'] })
+    .optional()
+    .allow('')
+    .default(''),
+  OLD_OFFER_DEADLINE: Joi.date().iso().default('2026-12-05T23:59:59+03:00'),
+  FOREVER_OFFER_DEADLINE: Joi.date().iso().default('2026-12-31T23:59:59+03:00'),
+  FOREVER_REMINDER_DAYS: Joi.number().integer().min(1).default(14),
 });
 
 // Validate environment variables
@@ -135,6 +162,19 @@ export const config = {
     event: envVars.JOIN_EVENT as string,
     textFile: envVars.JOIN_TEXT_FILE as string,
     url: envVars.SUBSCRIPTION_URL as string,
+  },
+  oldOffer: {
+    apiKey: envVars.TRIBUTE_API_KEY as string,
+    subscribersUrl: envVars.TRIBUTE_SUBSCRIBERS_URL as string,
+    montaniumLinks: envVars.MONTANIUM_TRIBUTE_LINKS as string,
+    oldUrl: envVars.OLD_OFFER_URL as string,
+    loyalUrl: envVars.LOYAL_OFFER_URL as string,
+    loyalRecentUrl: envVars.LOYAL_RECENT_OFFER_URL as string,
+    publicUrl: envVars.SUBSCRIPTION_URL as string,
+    oldDeadline: new Date(envVars.OLD_OFFER_DEADLINE as string | Date),
+    foreverDeadline: new Date(envVars.FOREVER_OFFER_DEADLINE as string | Date),
+    mainGroupId: envVars.MAIN_GROUP_ID as string,
+    reminderDays: envVars.FOREVER_REMINDER_DAYS as number,
   },
   crmBridge: {
     url: envVars.CRM_BRIDGE_URL as string,

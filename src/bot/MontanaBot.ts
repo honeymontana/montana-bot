@@ -11,6 +11,8 @@ import { MinecraftService } from '../services/MinecraftService';
 import { attachCrmBridge, CrmBridge } from '../services/CrmBridge';
 import { StreamMaterials } from '../services/StreamMaterials';
 import { JoinButton } from '../services/JoinButton';
+import { OldOfferService } from '../services/OldOfferService';
+import { OldOfferRepository } from '../repositories/OldOfferRepository';
 import { testConnection } from '../database/connection';
 import { UserToRemove } from '../types';
 
@@ -31,6 +33,7 @@ export class MontanaBot {
   private syncInterval: NodeJS.Timeout | null = null;
   private materials: StreamMaterials | null = null;
   private join: JoinButton | null = null;
+  private oldOffer: OldOfferService | null = null;
   private discordSyncInterval: NodeJS.Timeout | null = null;
 
   constructor() {
@@ -40,6 +43,17 @@ export class MontanaBot {
 
     this.materials = StreamMaterials.fromSettings(this.bot, config.materials);
     if (this.materials) log.info('Stream materials enabled');
+
+    this.oldOffer = OldOfferService.fromSettings(
+      this.bot,
+      new OldOfferRepository(),
+      config.oldOffer
+    );
+    if (this.oldOffer) {
+      log.info('Old offer enabled', {
+        montaniumSubscriptions: this.oldOffer.montaniumSubscriptions,
+      });
+    }
 
     // GigaCRM funnel links and buttons go to the CRM; everything else stays here.
     const crmBridge = CrmBridge.fromSettings(config.crmBridge);
@@ -79,6 +93,9 @@ export class MontanaBot {
 
     // Register event handlers
     this.registerHandlers();
+
+    // Forever grants for yearly subscribers and their renewal reminders
+    this.oldOffer?.start();
 
     // Start periodic sync
     this.startPeriodicSync();
@@ -162,6 +179,14 @@ export class MontanaBot {
     this.bot.onText(/^\/start(?:\s+(.+))?$/, async (msg, match) => {
       await this.handleStart(msg, match?.[1]);
     });
+
+    if (this.oldOffer) {
+      // Command: /old - personal "forever" price for Montanium
+      this.bot.onText(/^\/old(?:@\w+)?\s*$/, (msg) => void this.handleOld(msg));
+
+      // Admin command: /oldstats
+      this.bot.onText(/^\/oldstats(?:@\w+)?\s*$/, (msg) => void this.handleOldStats(msg));
+    }
 
     // Command: /help
     this.bot.onText(/^\/help/, async (msg) => {
@@ -300,6 +325,34 @@ export class MontanaBot {
     }
   }
 
+  /** The answer is personal, so only in a private chat. */
+  private async handleOld(msg: TelegramBot.Message): Promise<void> {
+    if (!this.oldOffer || msg.chat.type !== 'private' || !msg.from) return;
+    try {
+      await this.oldOffer.handle(msg.chat.id, msg.from.id);
+    } catch (error) {
+      log.error('Failed to answer /old', {
+        userId: msg.from.id,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  private async handleOldStats(msg: TelegramBot.Message): Promise<void> {
+    if (!this.oldOffer || !(await this.checkAdminAndReply(msg, '/oldstats'))) return;
+    try {
+      await this.bot.sendMessage(msg.chat.id, await this.oldOffer.summaryText());
+    } catch (error) {
+      log.error('Failed to build the /old summary', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+      await this.bot.sendMessage(
+        msg.chat.id,
+        'Не получилось собрать сводку по /old, попробуй позже'
+      );
+    }
+  }
+
   private async handleStart(msg: TelegramBot.Message, deepLinkParam?: string): Promise<void> {
     const chatId = msg.chat.id;
     const userId = msg.from?.id;
@@ -323,6 +376,11 @@ export class MontanaBot {
 
       if (this.materials?.isRequestStart(deepLinkParam)) {
         await this.sendMaterials(chatId);
+        return;
+      }
+
+      if (deepLinkParam === 'old' && this.oldOffer) {
+        await this.handleOld(msg);
         return;
       }
 
@@ -772,6 +830,9 @@ export class MontanaBot {
 
     const result = await this.membershipService.processJoinRequest(userId, chatId, request.from);
 
+    // Approval needs Montanium membership, so /old can recognise the person later.
+    if (result.approved) await this.oldOffer?.rememberMember(userId, 'join_request');
+
     if (!result.approved) {
       await this.bot.declineChatJoinRequest(chatId, userId);
 
@@ -1083,6 +1144,7 @@ export class MontanaBot {
   private async setBotCommands(): Promise<void> {
     const commands: TelegramBot.BotCommand[] = [
       { command: 'start', description: 'Начать работу с ботом' },
+      ...(this.oldOffer ? [{ command: 'old', description: 'лояльные цены для олдов' }] : []),
       { command: 'help', description: 'Показать справку' },
       { command: 'status', description: 'Проверить ваш статус подписки' },
       { command: 'mystats', description: 'Ваша персональная статистика' },
@@ -1108,6 +1170,7 @@ export class MontanaBot {
       { command: 'updategroup', description: '[Admin] Обновить настройки группы' },
       { command: 'syncgroup', description: '[Admin] Синхронизировать админов группы' },
       { command: 'fullsync', description: '[Admin] Полная синхронизация ВСЕХ участников' },
+      ...(this.oldOffer ? [{ command: 'oldstats', description: '[Admin] Сводка по /old' }] : []),
     ];
 
     try {
@@ -1908,6 +1971,8 @@ export class MontanaBot {
   }
 
   async stop(): Promise<void> {
+    this.oldOffer?.stop();
+
     if (this.syncInterval) {
       clearInterval(this.syncInterval);
       this.syncInterval = null;
