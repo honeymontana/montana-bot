@@ -12,6 +12,7 @@ export interface TributeApiOptions {
   apiKey: string;
   ttlMs?: number;
   timeoutMs?: number;
+  strict?: boolean;
 }
 
 const DEFAULT_TTL_MS = 5 * 60 * 1000;
@@ -88,6 +89,7 @@ export class TributeApi {
       if (row.telegramUserId !== 0) records.push(row);
     }
     if (malformed > 0) log.warn('Tribute API: skipped malformed records', { malformed });
+    if (this.options.strict && malformed) throw new Error('Tribute subscriber list is incomplete');
 
     this.cached = { at: this.now(), records };
     return records;

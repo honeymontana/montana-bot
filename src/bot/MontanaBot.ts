@@ -10,6 +10,8 @@ import { MinecraftRepository } from '../repositories/MinecraftRepository';
 import { MinecraftService } from '../services/MinecraftService';
 import { attachCrmBridge, CrmBridge } from '../services/CrmBridge';
 import { StreamMaterials } from '../services/StreamMaterials';
+import { MontaniumCampaign } from '../services/MontaniumCampaign';
+import { OFFER_END } from '../services/MontaniumCopy';
 import { JoinButton } from '../services/JoinButton';
 import { OldOfferService } from '../services/OldOfferService';
 import { OldOfferRepository } from '../repositories/OldOfferRepository';
@@ -32,6 +34,7 @@ export class MontanaBot {
   private pendingNicknameInput = new Map<number, number>();
   private syncInterval: NodeJS.Timeout | null = null;
   private materials: StreamMaterials | null = null;
+  private campaign: MontaniumCampaign | null = null;
   private join: JoinButton | null = null;
   private oldOffer: OldOfferService | null = null;
   private discordSyncInterval: NodeJS.Timeout | null = null;
@@ -57,9 +60,17 @@ export class MontanaBot {
 
     // GigaCRM funnel links and buttons go to the CRM; everything else stays here.
     const crmBridge = CrmBridge.fromSettings(config.crmBridge);
+    if (config.montaniumV10.enabled) {
+      if (!crmBridge || !this.materials) throw new Error('Montanium v10 needs the CRM bridge and stream PDF');
+      this.campaign = new MontaniumCampaign(this.bot,this.materials,{
+        tributeUrl:config.oldOffer.subscribersUrl, tributeKey:config.oldOffer.apiKey,
+        links:[...config.oldOffer.montaniumLinks.split(','),config.oldOffer.oldUrl,config.oldOffer.loyalUrl,config.oldOffer.loyalRecentUrl],
+        channel:config.telegram.mainGroupId,images:config.montaniumV10.media,admins:config.telegram.adminIds,
+      });
+    }
     if (crmBridge) {
       this.join = config.join.event ? new JoinButton(this.bot, config.join) : null;
-      attachCrmBridge(this.bot, crmBridge, (update) => this.answerCrmButton(update));
+      attachCrmBridge(this.bot, crmBridge, (update) => this.answerCrmButton(update), this.campaign ?? undefined);
       log.info('CRM funnel bridge enabled');
     }
 
@@ -96,6 +107,7 @@ export class MontanaBot {
 
     // Forever grants for yearly subscribers and their renewal reminders
     this.oldOffer?.start();
+    await this.campaign?.start();
 
     // Start periodic sync
     this.startPeriodicSync();
@@ -154,6 +166,10 @@ export class MontanaBot {
   }
 
   private registerHandlers(): void {
+    this.bot.onText(/^\/stop(?:@montana_helper_bot)?(?:\s|$)/i, (msg) => {
+      if (msg.chat.type !== 'private' || !this.campaign) return;
+      void this.campaign.opt(msg.chat.id,true).catch(()=>log.error('Montanium opt-out could not be saved'));
+    });
     // Log all incoming messages for debugging
     this.bot.on('message', (msg) => {
       if (msg.text && msg.text.startsWith('/')) {
@@ -269,6 +285,7 @@ export class MontanaBot {
 
     // Handle callback queries (inline buttons)
     this.bot.on('callback_query', async (query) => {
+      if (await this.campaign?.localJoin(query)) return;
       await this.handleCallbackQuery(query);
     });
 
@@ -359,6 +376,8 @@ export class MontanaBot {
 
     if (!userId) return;
 
+    if (msg.chat.type === 'private') await this.campaign?.opt(userId,false);
+
     // Save user to database
     await this.userRepo.create({
       id: userId,
@@ -375,7 +394,10 @@ export class MontanaBot {
       log.info('Deep link accessed', { userId, param: deepLinkParam });
 
       if (this.materials?.isRequestStart(deepLinkParam)) {
-        await this.sendMaterials(chatId);
+        if (this.campaign && msg.chat.type === 'private') {
+          const name=[msg.from?.first_name,msg.from?.last_name].filter(Boolean).join(' ').trim() || null;
+          await this.campaign.direct(chatId,name);
+        } else await this.sendMaterials(chatId);
         return;
       }
 
@@ -434,7 +456,7 @@ export class MontanaBot {
     `;
 
     // Add subscription link if user doesn't have access
-    if (!isInMainGroup) {
+    if (!isInMainGroup && (!this.campaign || Date.now() < OFFER_END)) {
       welcomeMessage += `\n\nКупить подписку: ${config.telegram.subscriptionUrl}`;
     }
 
@@ -1971,6 +1993,7 @@ export class MontanaBot {
   }
 
   async stop(): Promise<void> {
+    await this.campaign?.stop();
     this.oldOffer?.stop();
 
     if (this.syncInterval) {

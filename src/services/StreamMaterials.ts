@@ -33,6 +33,11 @@ const REPEAT_WINDOW_MS = 60 * 1000;
 const ENROLLMENT_ID = /^[0-9a-fA-F-]{36}$/;
 export const JOIN_TEXT = 'Вступить в Montanium';
 
+export interface StreamDelivery {
+  afterDocument(): Promise<void>;
+  offer(): Promise<{ text: string; button: TelegramBot.InlineKeyboardButton } | null>;
+}
+
 export class StreamMaterials {
   private fileId: string | null = null;
   private readonly lastSent = new Map<number, number>();
@@ -78,7 +83,7 @@ export class StreamMaterials {
   }
 
   /** Sends the PDF, then the offer as a reply to it. Returns false for a repeated tap. */
-  async send(chatId: number, enrollmentId: string | null = null): Promise<boolean> {
+  async send(chatId: number, enrollmentId: string | null = null, delivery?: StreamDelivery): Promise<boolean> {
     const now = this.now();
     const last = this.lastSent.get(chatId);
     if (last !== undefined && now - last < REPEAT_WINDOW_MS) return false;
@@ -92,6 +97,17 @@ export class StreamMaterials {
       { filename: this.settings.fileName, contentType: 'application/pdf' }
     );
     if (!this.fileId && sent.document?.file_id) this.fileId = sent.document.file_id;
+
+    if (delivery) {
+      await delivery.afterDocument();
+      const offer = await delivery.offer();
+      if (offer) await this.bot.sendMessage(chatId, offer.text, {
+        reply_to_message_id: sent.message_id, disable_web_page_preview: true,
+        reply_markup: {inline_keyboard: [[offer.button]]},
+      });
+      log.info('Stream materials sent', {chatId});
+      return true;
+    }
 
     const text = fs.readFileSync(this.settings.replyFile, 'utf8').trim();
     const join: TelegramBot.InlineKeyboardButton =

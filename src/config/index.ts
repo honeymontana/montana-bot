@@ -54,6 +54,8 @@ const configSchema = Joi.object({
   // "Вступить в Montanium" as a counted CRM button; the bot answers with the payment link
   JOIN_EVENT: Joi.string().optional().allow('').default('join'),
   JOIN_TEXT_FILE: Joi.string().optional().allow('').default(''),
+  MONTANIUM_V10_ENABLED: Joi.boolean().default(false),
+  MONTANIUM_V10_MEDIA_DIR: Joi.string().default('materials/montanium-v10'),
   // /old: personal "forever" prices from the Tribute history; an empty key keeps it off.
   // The offer links live only in the server .env: they are cheaper than the public page.
   TRIBUTE_API_KEY: Joi.string().optional().allow('').default(''),
@@ -97,6 +99,7 @@ if (error) {
 // Bot token validation happens in Joi schema above
 
 export const config = {
+  montaniumV10: { enabled: envVars.MONTANIUM_V10_ENABLED as boolean, media: envVars.MONTANIUM_V10_MEDIA_DIR as string },
   env: envVars.NODE_ENV as string,
   bot: {
     token: envVars.BOT_TOKEN as string,
