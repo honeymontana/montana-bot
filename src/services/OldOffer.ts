@@ -6,7 +6,7 @@
  * database side.
  */
 
-import { OFFER_END } from './MontaniumCopy';
+import { JANUARY_FOREVER_PRICE, OFFER_END, januaryOfferText } from './MontaniumCopy';
 
 /** One row of Tribute GET /api/v1/subscribers: access that is still valid. */
 export interface TributeRecord {
@@ -263,7 +263,7 @@ function foreverClosed(rules: OldOfferRules, now: Date): boolean {
 
 function publicPrices(rules: OldOfferRules): { text: string; price: number } {
   return {
-    text: `3 месяца за 2290р или навсегда за ${rub(PRICE.publicForever)}, навсегда только до ${moscowDay(rules.foreverDeadline)}`,
+    text: `3 месяца за 2290р или навсегда за ${rub(PRICE.publicForever)} до ${moscowDay(rules.foreverDeadline)}. с 1 января навсегда будет стоить ${JANUARY_FOREVER_PRICE}`,
     price: PRICE.publicForever,
   };
 }
@@ -300,7 +300,7 @@ export function render(
       };
     }
     case 'old_ended': {
-      if (foreverClosed(rules, now)) return { text: 'декабрьское предложение Montanium закончилось', price: null };
+      if (foreverClosed(rules, now)) return { text: januaryOfferText(now.getTime()), price: null };
       const prices = publicPrices(rules);
       return {
         text: `оффер для олдов закончился ${moscowDay(rules.oldDeadline)}(\n\nно зайти можно и сейчас: ${prices.text}`,
@@ -336,7 +336,7 @@ export function render(
       };
     case 'monthly_ended':
       return {
-        text: `оффер на навсегда закончился ${moscowDay(rules.foreverDeadline)}(\n\nтвоя месячная остаётся на тех же условиях в Tribute, пока ты её не отменишь`,
+        text: `${januaryOfferText(now.getTime())}\n\nтвоя месячная остаётся на тех же условиях в Tribute, пока ты её не отменишь`,
         price: null,
       };
     case 'yearly': {
@@ -363,7 +363,7 @@ export function render(
         price: null,
       };
     case 'not_found': {
-      if (foreverClosed(rules, now)) return { text: 'декабрьское предложение Montanium закончилось', price: null };
+      if (foreverClosed(rules, now)) return { text: januaryOfferText(now.getTime()), price: null };
       const prices = publicPrices(rules);
       return {
         text: `этот оффер для тех, кто уже был со мной, а тебя я среди них не нашёл(\n\nно заходи и так: ${prices.text}`,

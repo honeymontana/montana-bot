@@ -15,6 +15,11 @@ export const joinSchedule: ReadonlyArray<[Touch, number]> = [
   ['J1', 3 * HOUR],
   ['J2', DAY],
 ];
+const anchors = {
+  pdf: { column: 'pdf_at', schedule: pdfSchedule },
+  join: { column: 'join_at', schedule: joinSchedule },
+  lesson: { column: 'lesson_at', schedule: [['L1', 2 * HOUR]] as const },
+};
 
 export interface Lead {
   uid: number;
@@ -54,8 +59,8 @@ async function queue(db: PoolClient, uid: number, touch: Touch, at: Date) {
 }
 
 export class MontaniumRepository {
-  async anchor(lead: Lead, event: 'pdf' | 'join', at: Date) {
-    const column = event === 'pdf' ? 'pdf_at' : 'join_at';
+  async anchor(lead: Lead, event: keyof typeof anchors, at: Date) {
+    const { column, schedule } = anchors[event];
     await withTransaction(async (db) => {
       await saveLead(db, lead);
       const { rows } = await db.query(
@@ -65,7 +70,7 @@ export class MontaniumRepository {
         [lead.uid, at]
       );
       if (!rows.length) return;
-      for (const [touch, delay] of event === 'pdf' ? pdfSchedule : joinSchedule) {
+      for (const [touch, delay] of schedule) {
         await queue(db, lead.uid, touch, new Date(at.getTime() + delay));
       }
     });
@@ -215,10 +220,13 @@ export class MontaniumRepository {
         [job.uid, job.touch, now]
       );
       if (result.rowCount !== 1) return false;
-      await db.query('UPDATE montanium_v10_people SET last_touch_at=$2 WHERE telegram_id=$1', [
-        job.uid,
-        now,
-      ]);
+      // D1 delivers the exercise and the free lesson. Only a sales message consumes the daily limit.
+      if (job.touch !== 'D1') {
+        await db.query('UPDATE montanium_v10_people SET last_touch_at=$2 WHERE telegram_id=$1', [
+          job.uid,
+          now,
+        ]);
+      }
       return true;
     });
   }

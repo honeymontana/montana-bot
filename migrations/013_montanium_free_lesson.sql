@@ -1,0 +1,1 @@
+ALTER TABLE montanium_v10_people ADD COLUMN IF NOT EXISTS lesson_at TIMESTAMPTZ;

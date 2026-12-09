@@ -55,7 +55,9 @@ const configSchema = Joi.object({
   JOIN_EVENT: Joi.string().optional().allow('').default('join'),
   JOIN_TEXT_FILE: Joi.string().optional().allow('').default(''),
   MONTANIUM_V10_ENABLED: Joi.boolean().default(false),
+  MONTANIUM_V10_DELIVERY_PAUSED: Joi.boolean().default(false),
   MONTANIUM_V10_MEDIA_DIR: Joi.string().default('materials/montanium-v10'),
+  MONTANIUM_PUBLIC_CHANNEL: Joi.string().pattern(/^@[a-zA-Z][a-zA-Z0-9_]{4,31}$/).allow('').default(''),
   // /old: personal "forever" prices from the Tribute history; an empty key keeps it off.
   // The offer links live only in the server .env: they are cheaper than the public page.
   TRIBUTE_API_KEY: Joi.string().optional().allow('').default(''),
@@ -99,7 +101,12 @@ if (error) {
 // Bot token validation happens in Joi schema above
 
 export const config = {
-  montaniumV10: { enabled: envVars.MONTANIUM_V10_ENABLED as boolean, media: envVars.MONTANIUM_V10_MEDIA_DIR as string },
+  montaniumV10: {
+    enabled: envVars.MONTANIUM_V10_ENABLED as boolean,
+    deliveryPaused: envVars.MONTANIUM_V10_DELIVERY_PAUSED as boolean,
+    media: envVars.MONTANIUM_V10_MEDIA_DIR as string,
+    publicChannel: envVars.MONTANIUM_PUBLIC_CHANNEL as string,
+  },
   env: envVars.NODE_ENV as string,
   bot: {
     token: envVars.BOT_TOKEN as string,

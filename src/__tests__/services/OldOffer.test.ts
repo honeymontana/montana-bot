@@ -261,7 +261,7 @@ describe('render', () => {
     const december = render({ case: 'old_ended' }, links, rules, new Date('2026-12-10T12:00:00Z'));
     expect(december.text).toBe(
       'оффер для олдов закончился 5 декабря(\n\n' +
-        'но зайти можно и сейчас: 3 месяца за 2290р или навсегда за 4900р, навсегда только до 31 декабря'
+        'но зайти можно и сейчас: 3 месяца за 2290р или навсегда за 4900р до 31 декабря. с 1 января навсегда будет стоить 9900р'
     );
     expect(december.button).toEqual({ text: 'Зайти в Montanium', url: links.public });
     expect(december.price).toBe(4900);
@@ -272,7 +272,7 @@ describe('render', () => {
       rules,
       new Date('2027-01-01T00:00:00+03:00')
     );
-    expect(january.text).toBe('декабрьское предложение Montanium закончилось');
+    expect(january.text).toBe('с 1 января Montanium навсегда стоит 9900р');
     expect(january.button).toBeUndefined();
     expect(january.price).toBeNull();
   });
@@ -298,7 +298,7 @@ describe('render', () => {
 
     const ended = render({ case: 'monthly_ended' }, links, rules, NOW);
     expect(ended.text).toBe(
-      'оффер на навсегда закончился 31 декабря(\n\nтвоя месячная остаётся на тех же условиях в Tribute, пока ты её не отменишь'
+      'с 1 января Montanium навсегда будет стоить 9900р\n\nтвоя месячная остаётся на тех же условиях в Tribute, пока ты её не отменишь'
     );
     expect(ended.button).toBeUndefined();
   });
@@ -327,12 +327,12 @@ describe('render', () => {
     const notFound = render({ case: 'not_found' }, links, rules, NOW);
     expect(notFound.text).toBe(
       'этот оффер для тех, кто уже был со мной, а тебя я среди них не нашёл(\n\n' +
-        'но заходи и так: 3 месяца за 2290р или навсегда за 4900р, навсегда только до 31 декабря'
+        'но заходи и так: 3 месяца за 2290р или навсегда за 4900р до 31 декабря. с 1 января навсегда будет стоить 9900р'
     );
     expect(notFound.button).toEqual({ text: 'Зайти в Montanium', url: links.public });
-    expect(
-      render({ case: 'not_found' }, links, rules, new Date('2027-01-02T00:00:00Z')).text
-    ).toBe('декабрьское предложение Montanium закончилось');
+    expect(render({ case: 'not_found' }, links, rules, new Date('2027-01-02T00:00:00Z')).text).toBe(
+      'с 1 января Montanium навсегда стоит 9900р'
+    );
     expect(render({ case: 'error' }, links, rules, NOW)).toEqual({
       text: 'не получилось проверить твою подписку, попробуй через пару минут',
       price: null,
