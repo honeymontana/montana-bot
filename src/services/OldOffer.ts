@@ -6,6 +6,8 @@
  * database side.
  */
 
+import { OFFER_END } from './MontaniumCopy';
+
 /** One row of Tribute GET /api/v1/subscribers: access that is still valid. */
 export interface TributeRecord {
   telegramUserId: number;
@@ -216,7 +218,7 @@ export async function decide(
 
   const monthly = mine.filter((record) => record.period === 'monthly');
   if (monthly.length > 0) {
-    if (now > rules.foreverDeadline) return { case: 'monthly_ended' };
+    if (foreverClosed(rules, now)) return { case: 'monthly_ended' };
     const starts = monthly.map((record) => time(record.activatedAt)).filter((t) => !isNaN(t));
     const days = starts.length > 0 ? Math.floor((now.getTime() - Math.min(...starts)) / DAY_MS) : 0;
     if (days >= LONG_TENURE_DAYS) return { case: 'monthly_long', months: Math.floor(days / 30) };
@@ -231,7 +233,7 @@ export async function decide(
   const member = await facts.wasMember();
   if (member || live.length > 0) {
     const detail = member ? 'member' : 'purchase';
-    return { case: now > rules.oldDeadline ? 'old_ended' : 'old', detail };
+    return { case: now > rules.oldDeadline || foreverClosed(rules, now) ? 'old_ended' : 'old', detail };
   }
 
   return { case: 'not_found' };
@@ -251,16 +253,17 @@ export function offerable(decision: OldDecision, links: OldOfferLinks): OldDecis
   return decision;
 }
 
-/** 1799 -> "1 799 ₽", as in the rest of the copy */
 function rub(amount: number): string {
-  return `${String(amount).replace(/\B(?=(\d{3})+(?!\d))/g, ' ')} ₽`;
+  return `${amount}р`;
 }
 
-/** "3 месяца за 2 290 ₽ или навсегда за 4 900 ₽, …" while the public forever offer lasts */
-function publicPrices(rules: OldOfferRules, now: Date): { text: string; price: number | null } {
-  if (now > rules.foreverDeadline) return { text: '3 месяца за 2 290 ₽', price: null };
+function foreverClosed(rules: OldOfferRules, now: Date): boolean {
+  return now.getTime() >= OFFER_END || now > rules.foreverDeadline;
+}
+
+function publicPrices(rules: OldOfferRules): { text: string; price: number } {
   return {
-    text: `3 месяца за 2 290 ₽ или навсегда за ${rub(PRICE.publicForever)}, навсегда только до ${moscowDay(rules.foreverDeadline)}`,
+    text: `3 месяца за 2290р или навсегда за ${rub(PRICE.publicForever)}, навсегда только до ${moscowDay(rules.foreverDeadline)}`,
     price: PRICE.publicForever,
   };
 }
@@ -297,7 +300,8 @@ export function render(
       };
     }
     case 'old_ended': {
-      const prices = publicPrices(rules, now);
+      if (foreverClosed(rules, now)) return { text: 'декабрьское предложение Montanium закончилось', price: null };
+      const prices = publicPrices(rules);
       return {
         text: `оффер для олдов закончился ${moscowDay(rules.oldDeadline)}(\n\nно зайти можно и сейчас: ${prices.text}`,
         button: { text: JOIN_BUTTON, url: links.public },
@@ -332,7 +336,7 @@ export function render(
       };
     case 'monthly_ended':
       return {
-        text: `оффер на навсегда закончился ${moscowDay(rules.foreverDeadline)}(\n\nтвоя месячная за 900 ₽ остаётся, пока ты её не отменишь`,
+        text: `оффер на навсегда закончился ${moscowDay(rules.foreverDeadline)}(\n\nтвоя месячная остаётся на тех же условиях в Tribute, пока ты её не отменишь`,
         price: null,
       };
     case 'yearly': {
@@ -359,7 +363,8 @@ export function render(
         price: null,
       };
     case 'not_found': {
-      const prices = publicPrices(rules, now);
+      if (foreverClosed(rules, now)) return { text: 'декабрьское предложение Montanium закончилось', price: null };
+      const prices = publicPrices(rules);
       return {
         text: `этот оффер для тех, кто уже был со мной, а тебя я среди них не нашёл(\n\nно заходи и так: ${prices.text}`,
         button: { text: JOIN_BUTTON, url: links.public },
@@ -387,10 +392,10 @@ export const CASE_LABELS: Array<[OldCase, string]> = [
   ['forever', 'уже навсегда'],
   ['yearly', 'годовая, бесплатный апгрейд'],
   ['inside', 'уже внутри'],
-  ['monthly_long', 'месячная давно, 1 799 ₽'],
-  ['monthly_recent', 'месячная недавно, 3 990 ₽'],
+  ['monthly_long', 'месячная давно, 1799р'],
+  ['monthly_recent', 'месячная недавно, 3990р'],
   ['monthly_ended', 'месячная, оффер закончился'],
-  ['old', 'олд, 1 799 ₽'],
+  ['old', 'олд, 1799р'],
   ['old_ended', 'олд, оффер закончился'],
   ['not_found', 'не нашёл'],
   ['error', 'ошибка'],

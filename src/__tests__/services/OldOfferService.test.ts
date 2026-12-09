@@ -97,7 +97,7 @@ describe('OldOfferService /old', () => {
     expect(chatId).toBe(42);
     expect(text).toContain('вижу, что ты уже покупал подписку на моё сообщество');
     expect(options.reply_markup.inline_keyboard).toEqual([
-      [{ text: 'Забрать навсегда за 1 799 ₽', url: links.old }],
+      [{ text: 'Забрать навсегда за 1799р', url: links.old }],
     ]);
     expect(store.logShown).toHaveBeenCalledWith(42, 'old', 1799, 'member');
   });
@@ -353,7 +353,7 @@ describe('OldOfferService setup and summary', () => {
         '',
         'в каком случае оказались (последний ответ):',
         'уже внутри: 1',
-        'олд, 1 799 ₽: 2',
+        'олд, 1799р: 2',
         'не нашёл: 1',
         '',
         'купили навсегда после своей цены: 1 из 2',

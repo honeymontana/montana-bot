@@ -34,6 +34,11 @@ export interface CrmBridgeSettings {
 type UpdateProcessor = (update: TelegramBot.Update) => void;
 type BridgeBot = Pick<TelegramBot, 'processUpdate' | 'answerCallbackQuery'>;
 
+export interface BridgeActions {
+  accepts(update: TelegramBot.Update): boolean;
+  handle(update: TelegramBot.Update, reply: unknown): Promise<void>;
+}
+
 const START_COMMAND = /^\/start\s+(\S+)\s*$/;
 
 function prefixes(value: string): string[] {
@@ -85,7 +90,7 @@ export class CrmBridge {
   }
 
   /** Delivers the raw update. GigaCRM deduplicates by update_id, so retries are safe. */
-  async forward(update: TelegramBot.Update): Promise<boolean> {
+  async forward(update: TelegramBot.Update, onReply?: (reply: unknown) => void): Promise<boolean> {
     const attempts = this.options.attempts ?? 3;
     const timeout = this.options.timeoutMs ?? 5000;
     for (let attempt = 1; attempt <= attempts; attempt++) {
@@ -100,6 +105,7 @@ export class CrmBridge {
           validateStatus: () => true,
         });
         if (response.status >= 200 && response.status < 300) {
+          onReply?.(response.data);
           log.info('CRM bridge delivered update', { updateId: update.update_id, attempt });
           return true;
         }
@@ -134,20 +140,26 @@ export class CrmBridge {
 export function attachCrmBridge(
   bot: BridgeBot,
   bridge: CrmBridge,
-  onForward?: (update: TelegramBot.Update) => boolean | void
+  onForward?: (update: TelegramBot.Update) => boolean | void,
+  actions?: BridgeActions
 ): void {
   const processUpdate: UpdateProcessor = bot.processUpdate.bind(bot);
   bot.processUpdate = (update: TelegramBot.Update): void => {
-    if (!bridge.matches(update)) {
+    const managed = actions?.accepts(update) === true;
+    if (!managed && !bridge.matches(update)) {
       processUpdate(update);
       return;
     }
     // Local work for a CRM update (e.g. sending a file) must not wait for the CRM.
-    const handledHere = onForward?.(update) === true;
-    void bridge
-      .forward(update)
+    const handledHere = !managed && onForward?.(update) === true;
+    let reply: unknown;
+    const forwarded = managed ? bridge.forward(update, data => { reply = data; }) : bridge.forward(update);
+    void forwarded
       .then(async (delivered) => {
-        if (delivered) return;
+        if (delivered) {
+          if (managed) await actions?.handle(update,reply);
+          return;
+        }
         if (update.callback_query) {
           // The CRM normally acknowledges the button; without it the spinner keeps turning.
           await bot.answerCallbackQuery(

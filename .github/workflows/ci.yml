@@ -131,12 +131,13 @@ jobs:
           generate-branches-badge: true
           generate-summary: true
 
-      - name: Comment coverage on PR
+      - name: Archive pull request coverage
         if: github.event_name == 'pull_request'
-        uses: romeovs/lcov-reporter-action@v0.3.1
+        uses: actions/upload-artifact@v4
         with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          lcov-file: ./coverage/lcov.info
+          name: jest-coverage
+          path: ./coverage/
+          if-no-files-found: error
 
   # Build Docker Image
   build:

@@ -111,11 +111,11 @@ describe('UserRepository', () => {
     it('should return true if user is in group', async () => {
       mockQuery.mockResolvedValue({ rowCount: 1 });
 
-      const result = await userRepo.isUserInGroup(123456, 'group-1');
+      const result = await userRepo.isUserInGroup(123456, '-1001234567890');
 
       expect(mockQuery).toHaveBeenCalledWith(expect.stringContaining('SELECT 1 FROM user_groups'), [
         123456,
-        'group-1',
+        -1001234567890,
       ]);
       expect(result).toBe(true);
     });
@@ -123,7 +123,7 @@ describe('UserRepository', () => {
     it('should return false if user is not in group', async () => {
       mockQuery.mockResolvedValue({ rowCount: 0 });
 
-      const result = await userRepo.isUserInGroup(123456, 'group-1');
+      const result = await userRepo.isUserInGroup(123456, '-1001234567890');
 
       expect(result).toBe(false);
     });
