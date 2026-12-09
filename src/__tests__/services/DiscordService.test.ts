@@ -1,7 +1,6 @@
-import { Client, Guild, GuildMember, TextChannel, Invite, GatewayIntentBits } from 'discord.js';
+import { Guild, GuildMember } from 'discord.js';
 import { DiscordService } from '../../services/DiscordService';
 import { DiscordRepository } from '../../repositories/DiscordRepository';
-import { DiscordPendingInviteRepository } from '../../repositories/DiscordPendingInviteRepository';
 import { UserRepository } from '../../repositories/UserRepository';
 import { config } from '../../config';
 
@@ -22,122 +21,54 @@ jest.mock('discord.js', () => ({
   },
 }));
 jest.mock('../../repositories/DiscordRepository');
-jest.mock('../../repositories/DiscordPendingInviteRepository');
 jest.mock('../../repositories/UserRepository');
 jest.mock('../../database/connection');
 
 describe('DiscordService', () => {
   let discordService: DiscordService;
-  let mockClient: jest.Mocked<Client>;
   let mockDiscordRepo: jest.Mocked<DiscordRepository>;
-  let mockPendingInviteRepo: jest.Mocked<DiscordPendingInviteRepository>;
   let mockUserRepo: jest.Mocked<UserRepository>;
 
   beforeEach(() => {
-    // Create mock instances
-    mockClient = new Client({ intents: [] }) as jest.Mocked<Client>;
     discordService = new DiscordService();
 
     // Get mocked repositories
     mockDiscordRepo = (discordService as any).discordRepo;
-    mockPendingInviteRepo = (discordService as any).pendingInviteRepo;
     mockUserRepo = (discordService as any).userRepo;
 
     // Clear all mocks
     jest.clearAllMocks();
   });
 
-  describe('createOneTimeInvite', () => {
-    const telegramId = 123456;
-    const guildId = 'test-guild-id';
-    const inviteCode = 'abc123xyz';
-    const inviteUrl = `https://discord.gg/${inviteCode}`;
+  describe('createPublicInvite', () => {
+    it('creates a 24-hour invite on a text channel', async () => {
+      const invite = { code: 'example', url: 'https://discord.gg/example' };
+      const createInvite = jest.fn().mockResolvedValue(invite);
+      const fetch = jest.fn().mockResolvedValue([
+        { isTextBased: () => false, type: 2 },
+        { isTextBased: () => true, type: 0, createInvite },
+      ]);
+      jest
+        .spyOn(discordService, 'getGuild')
+        .mockResolvedValue({ channels: { fetch } } as unknown as Guild);
 
-    it.skip('should create one-time invite successfully', async () => {
-      // Mock guild fetch
-      const mockGuild = {
-        id: guildId,
-        channels: {
-          fetch: jest.fn().mockResolvedValue(
-            new Map([
-              [
-                'channel-1',
-                {
-                  id: 'channel-1',
-                  isTextBased: () => true,
-                  type: 0,
-                  createInvite: jest.fn().mockResolvedValue({
-                    code: inviteCode,
-                    url: inviteUrl,
-                    uses: 0,
-                  } as Partial<Invite>),
-                } as unknown as TextChannel,
-              ],
-            ])
-          ),
-        },
-      } as unknown as Guild;
-
-      (discordService as any).getGuild = jest.fn().mockResolvedValue(mockGuild);
-
-      // Mock pending invite operations
-      mockPendingInviteRepo.deleteOldInvites.mockResolvedValue();
-      mockPendingInviteRepo.create.mockResolvedValue({
-        id: 'invite-1',
-        telegram_id: telegramId,
-        invite_code: inviteCode,
-        invite_url: inviteUrl,
-        created_at: new Date(),
-        expires_at: new Date(Date.now() + 86400 * 1000),
-        used: false,
-      });
-
-      const result = await discordService.createOneTimeInvite(telegramId);
-
-      expect(result).toBe(inviteUrl);
-      expect(mockPendingInviteRepo.deleteOldInvites).toHaveBeenCalledWith(telegramId);
-      expect(mockPendingInviteRepo.create).toHaveBeenCalledWith(
-        expect.objectContaining({
-          telegram_id: telegramId,
-          invite_code: inviteCode,
-          invite_url: inviteUrl,
-        })
+      await expect(discordService.createPublicInvite()).resolves.toBe(invite.url);
+      expect(createInvite).toHaveBeenCalledWith(
+        expect.objectContaining({ maxUses: 0, maxAge: 86400 })
       );
     });
 
-    it('should return null if guild not found', async () => {
-      (discordService as any).getGuild = jest.fn().mockResolvedValue(null);
-
-      const result = await discordService.createOneTimeInvite(telegramId);
-
-      expect(result).toBeNull();
-      expect(mockPendingInviteRepo.create).not.toHaveBeenCalled();
+    it('returns null if the guild has no text channel', async () => {
+      const fetch = jest.fn().mockResolvedValue([]);
+      jest
+        .spyOn(discordService, 'getGuild')
+        .mockResolvedValue({ channels: { fetch } } as unknown as Guild);
+      await expect(discordService.createPublicInvite()).resolves.toBeNull();
     });
 
-    it('should return null if no text channel found', async () => {
-      const mockGuild = {
-        id: guildId,
-        channels: {
-          fetch: jest.fn().mockResolvedValue(new Map()),
-        },
-      } as unknown as Guild;
-
-      (discordService as any).getGuild = jest.fn().mockResolvedValue(mockGuild);
-
-      const result = await discordService.createOneTimeInvite(telegramId);
-
-      expect(result).toBeNull();
-      expect(mockPendingInviteRepo.create).not.toHaveBeenCalled();
-    });
-
-    it('should handle errors gracefully', async () => {
-      (discordService as any).getGuild = jest
-        .fn()
-        .mockRejectedValue(new Error('Discord API error'));
-
-      const result = await discordService.createOneTimeInvite(telegramId);
-
-      expect(result).toBeNull();
+    it('returns null if Discord fails', async () => {
+      jest.spyOn(discordService, 'getGuild').mockRejectedValue(new Error('Discord API error'));
+      await expect(discordService.createPublicInvite()).resolves.toBeNull();
     });
   });
 
@@ -355,36 +286,6 @@ describe('DiscordService', () => {
       const result = await discordService.deactivateOldLink(telegramId);
 
       expect(result).toBe(false);
-    });
-  });
-
-  describe('getActivePendingInvite', () => {
-    const telegramId = 123456;
-
-    it('should return active pending invite', async () => {
-      const mockInvite = {
-        id: 'invite-1',
-        telegram_id: telegramId,
-        invite_code: 'abc123',
-        invite_url: 'https://discord.gg/abc123',
-        used: false,
-        expires_at: new Date(Date.now() + 86400 * 1000),
-      };
-
-      mockPendingInviteRepo.findActiveByTelegramId.mockResolvedValue(mockInvite as any);
-
-      const result = await discordService.getActivePendingInvite(telegramId);
-
-      expect(result).toEqual(mockInvite);
-      expect(mockPendingInviteRepo.findActiveByTelegramId).toHaveBeenCalledWith(telegramId);
-    });
-
-    it('should return null if no active invite', async () => {
-      mockPendingInviteRepo.findActiveByTelegramId.mockResolvedValue(null);
-
-      const result = await discordService.getActivePendingInvite(telegramId);
-
-      expect(result).toBeNull();
     });
   });
 });
