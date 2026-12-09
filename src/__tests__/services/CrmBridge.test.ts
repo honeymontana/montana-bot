@@ -91,6 +91,16 @@ describe('CrmBridge.matches', () => {
 });
 
 describe('CrmBridge.fromSettings', () => {
+  it('can enable an exact source without taking similarly named start links', () => {
+    const crm = CrmBridge.fromSettings(
+      { url: URL, secret: 'x', startPrefixes: '', callbackPrefixes: '' },
+      ['from_qa_under18']
+    );
+    expect(crm?.matches(startUpdate('/start from_qa_under18'))).toBe(true);
+    expect(crm?.matches(startUpdate('/start from_qa_under18_other'))).toBe(false);
+    expect(crm?.matches(startUpdate('/start from_qa_under18', 'supergroup'))).toBe(false);
+  });
+
   it('stays disabled without url or secret', () => {
     expect(
       CrmBridge.fromSettings({ url: '', secret: 'x', startPrefixes: 'f_', callbackPrefixes: 'e:' })
@@ -122,6 +132,30 @@ describe('CrmBridge.fromSettings', () => {
       })
     ).toThrow('https');
   });
+});
+
+it('does not show the generic start fallback when the local QA welcome has already been handled', async () => {
+  const { http, post } = httpReturning(403);
+  const crm = new CrmBridge(
+    {
+      url: URL,
+      secret: 'x',
+      startPrefixes: [],
+      startParameters: ['from_qa_under18'],
+      callbackPrefixes: [],
+    },
+    http
+  );
+  const original = jest.fn();
+  const bot = { processUpdate: original, answerCallbackQuery: jest.fn() };
+  const handleHere = jest.fn(() => true);
+  attachCrmBridge(bot, crm, handleHere);
+  const update = startUpdate('/start from_qa_under18');
+  bot.processUpdate(update);
+  expect(handleHere).toHaveBeenCalledWith(update);
+  await flush();
+  expect(post).toHaveBeenCalledTimes(1);
+  expect(original).not.toHaveBeenCalled();
 });
 
 describe('CrmBridge.forward', () => {
