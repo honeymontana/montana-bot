@@ -1,5 +1,5 @@
 import { closeDatabase, pool } from '../../database/connection';
-import { DAY, HOUR, Lead, MontaniumRepository } from '../../repositories/MontaniumRepository';
+import { DAY, HOUR, Lead, LESSON_PING_DELAY, MontaniumRepository } from '../../repositories/MontaniumRepository';
 import { OFFER_END } from '../../services/MontaniumCopy';
 
 const withPostgres =
@@ -20,8 +20,66 @@ withPostgres('Montanium delivery in PostgreSQL', () => {
   });
 
   afterEach(async () => {
+    await pool.query('DELETE FROM montanium_free_lesson_delivery WHERE telegram_id = $1', [lead.uid]);
     await pool.query('DELETE FROM montanium_v10_delivery WHERE telegram_id = $1', [lead.uid]);
     await pool.query('DELETE FROM montanium_v10_people WHERE telegram_id = $1', [lead.uid]);
+  });
+
+  it('keeps only one active series when PDF and video are recorded concurrently', async () => {
+    const shared = new MontaniumRepository(true);
+    const video = { ...lead, source: 'yt_python_base' as const };
+    const claims = await Promise.all([
+      shared.claimLesson(video, 'tg:250', 'yt_python_base', at(0)),
+      shared.claimLesson(video, 'tg:250', 'yt_python_base', at(0)),
+    ]);
+    expect(claims.sort()).toEqual([false, true]);
+    await Promise.all([
+      shared.anchor(lead, 'pdf', at(0)),
+      shared.lessonDelivered(video, 'tg:250', 'series', at(0), 999),
+    ]);
+    const scheduled = (await shared.due(at(8 * DAY))).filter(job => job.uid === lead.uid);
+    expect(scheduled.map(job => job.touch)).toEqual(
+      scheduled[0]?.touch === 'FL0' ? ['FL0', 'FL1', 'FL2', 'FL3'] : ['D1', 'D2', 'D3', 'D4']
+    );
+    const [report] = (await shared.pendingLessonReports()).filter(row => row.telegram_id === lead.uid);
+    expect(report).toMatchObject({ telegram_message_id: 999, source_funnel: 'yt_python_base' });
+    await shared.markLessonReported(report.request);
+    expect((await shared.pendingLessonReports()).some(row => row.telegram_id === lead.uid)).toBe(false);
+  });
+
+  it('sets the 15 minute existing-lead ping only after the video and skips it after join', async () => {
+    const shared = new MontaniumRepository(true);
+    await shared.claimLesson(lead, 'tg:251', 'pdf_drip', at(0));
+    expect(await shared.due(at(DAY))).toEqual([]);
+    await shared.lessonDelivered(lead, 'tg:251', 'ping', at(0), 991);
+    expect(await shared.due(at(LESSON_PING_DELAY - 1))).toEqual([]);
+    await shared.anchor(lead, 'join', at(3 * 60_000));
+    const [ping] = await shared.due(at(LESSON_PING_DELAY));
+    expect(ping.touch).toBe('L15');
+    expect(await shared.reserve(ping, at(LESSON_PING_DELAY))).toBe(false);
+    expect((await shared.due(at(7 * DAY))).map(job => job.touch)).toEqual(['J1', 'J2']);
+  });
+
+  it('excludes a late viewer from the queued broadcast and does not enqueue it twice', async () => {
+    const shared = new MontaniumRepository(true);
+    expect(await shared.queueLessonBroadcast([lead], at(0))).toBe(1);
+    expect(await shared.queueLessonBroadcast([lead], at(0))).toBe(0);
+    const [broadcast] = await shared.due(at(0));
+    expect(broadcast.touch).toBe('BFL');
+    await shared.claimLesson(lead, 'tg:252', 'existing_broadcast', at(0));
+    await shared.lessonDelivered(lead, 'tg:252', 'none', at(0), 992);
+    expect(await shared.reserve(broadcast, at(0))).toBe(false);
+    expect(await shared.due(at(0))).toEqual([]);
+  });
+
+  it('keeps the evergreen free lesson cadence across the December cutoff', async () => {
+    const shared = new MontaniumRepository(true);
+    const before = new Date(OFFER_END - 60_000);
+    const after = new Date(OFFER_END + DAY);
+    await shared.claimLesson(lead, 'tg:253', 'free_lesson', before);
+    await shared.lessonDelivered(lead, 'tg:253', 'series', before, 993);
+    await shared.expire(after);
+    expect((await shared.due(after)).map(job => job.touch)).toEqual(['FL0', 'FL1']);
   });
 
   afterAll(closeDatabase);

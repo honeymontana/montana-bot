@@ -68,6 +68,10 @@ export class MontanaBot {
     const crmBridge = CrmBridge.fromSettings(config.crmBridge, [QA_REFERRAL_START]);
     if (config.montaniumV10.enabled) {
       if (!crmBridge || !this.materials) throw new Error('Montanium v10 needs the CRM bridge and stream PDF');
+      const { freeLessonChatId, freeLessonMessageId } = config.montaniumV10;
+      if (Boolean(freeLessonChatId) !== Boolean(freeLessonMessageId)) {
+        throw new Error('Montanium free lesson requires a storage chat and a message ID');
+      }
       this.campaign = new MontaniumCampaign(this.bot, this.materials, {
         tributeUrl: config.oldOffer.subscribersUrl,
         tributeKey: config.oldOffer.apiKey,
@@ -77,6 +81,13 @@ export class MontanaBot {
         admins: config.telegram.adminIds,
         publicChannel: config.montaniumV10.publicChannel,
         deliveryPaused: config.montaniumV10.deliveryPaused,
+        freeLesson: freeLessonChatId ? {
+          media: { chatId: freeLessonChatId, messageId: freeLessonMessageId },
+          report: receipt => crmBridge.reportLesson(receipt),
+          januaryPaymentUrl: config.montaniumV10.januaryPaymentUrl,
+          januaryModuleUrl: config.montaniumV10.januaryModuleUrl,
+          januarySchoolUrl: config.montaniumV10.januarySchoolUrl,
+        } : undefined,
       });
     }
     if (crmBridge) {

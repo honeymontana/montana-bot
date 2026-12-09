@@ -2,9 +2,11 @@ import type { PoolClient } from 'pg';
 import { pool, withTransaction } from '../database/connection';
 import type { Segment, Touch } from '../services/MontaniumCopy';
 import { endsAt, OFFER_END } from '../services/MontaniumCopy';
+import type { LessonFollowup, LessonReceipt, LessonSource } from '../services/MontaniumFreeLessonCopy';
 
 export const HOUR = 60 * 60 * 1000;
 export const DAY = 24 * HOUR;
+export const LESSON_PING_DELAY = 15 * 60_000;
 export const pdfSchedule: ReadonlyArray<[Touch, number]> = [
   ['D1', DAY],
   ['D2', 3 * DAY],
@@ -15,6 +17,11 @@ export const joinSchedule: ReadonlyArray<[Touch, number]> = [
   ['J1', 3 * HOUR],
   ['J2', DAY],
 ];
+const freeLessonSchedule: ReadonlyArray<[Touch, number]> = [
+  ['FL0', LESSON_PING_DELAY], ['FL1', DAY], ['FL2', 3 * DAY], ['FL3', 5 * DAY],
+];
+const pdfTouches = pdfSchedule.map(([touch]) => touch);
+const freeTouches = freeLessonSchedule.map(([touch]) => touch);
 const anchors = {
   pdf: { column: 'pdf_at', schedule: pdfSchedule },
   join: { column: 'join_at', schedule: joinSchedule },
@@ -26,6 +33,7 @@ export interface Lead {
   enrollment: string | null;
   segment: Segment;
   name: string | null;
+  source?: LessonSource;
 }
 export interface Due extends Lead {
   touch: Touch;
@@ -46,23 +54,43 @@ async function saveLead(db: PoolClient, lead: Lead) {
   );
 }
 
-async function queue(db: PoolClient, uid: number, touch: Touch, at: Date) {
-  if (at.getTime() >= endsAt(touch)) return false;
+async function queue(
+  db: PoolClient, uid: number, touch: Touch, at: Date, evergreen: boolean, lead?: Lead
+) {
+  if (at.getTime() >= endsAt(touch, evergreen)) return false;
   const result = await db.query(
-    `INSERT INTO montanium_v10_delivery (telegram_id,touch,due_at)
-    SELECT telegram_id,$2,$3 FROM montanium_v10_people WHERE telegram_id=$1
+    `INSERT INTO montanium_v10_delivery (telegram_id,touch,due_at,enrollment_id,source_funnel)
+    SELECT telegram_id,$2,$3,$4,$5 FROM montanium_v10_people WHERE telegram_id=$1
       AND stopped_at IS NULL AND opted_out_at IS NULL
     ON CONFLICT (telegram_id,touch) DO NOTHING`,
-    [uid, touch, at]
+    [uid, touch, at, lead?.enrollment ?? null, lead?.source ?? null]
   );
   return result.rowCount === 1;
 }
 
+async function hasSeries(db: PoolClient, uid: number, touches: readonly Touch[]) {
+  const { rowCount } = await db.query(
+    `SELECT 1 FROM montanium_v10_delivery WHERE telegram_id=$1
+     AND touch=ANY($2::text[]) AND status IN ('pending','sending') LIMIT 1`,
+    [uid, touches]
+  );
+  return Boolean(rowCount);
+}
+
 export class MontaniumRepository {
+  constructor(private readonly evergreen = false) {}
+
   async anchor(lead: Lead, event: keyof typeof anchors, at: Date) {
     const { column, schedule } = anchors[event];
     await withTransaction(async (db) => {
       await saveLead(db, lead);
+      if (event === 'join') {
+        await db.query(
+          `UPDATE montanium_v10_people SET last_join_click_at=greatest(last_join_click_at,$2)
+           WHERE telegram_id=$1`,
+          [lead.uid, at]
+        );
+      }
       const { rows } = await db.query(
         `UPDATE montanium_v10_people SET ${column}=$2
         WHERE telegram_id=$1 AND ${column} IS NULL AND stopped_at IS NULL AND opted_out_at IS NULL
@@ -70,8 +98,9 @@ export class MontaniumRepository {
         [lead.uid, at]
       );
       if (!rows.length) return;
+      if (event === 'pdf' && await hasSeries(db, lead.uid, freeTouches)) return;
       for (const [touch, delay] of schedule) {
-        await queue(db, lead.uid, touch, new Date(at.getTime() + delay));
+        await queue(db, lead.uid, touch, new Date(at.getTime() + delay), this.evergreen, lead);
       }
     });
   }
@@ -80,13 +109,114 @@ export class MontaniumRepository {
   async known(uid: number) {
     const { rows } = await pool.query(
       `SELECT enrollment_id,segment,name FROM montanium_v10_people
-      WHERE telegram_id=$1 AND pdf_at IS NOT NULL AND opted_out_at IS NULL AND stopped_at IS NULL`,
+      WHERE telegram_id=$1 AND opted_out_at IS NULL AND stopped_at IS NULL AND
+      (pdf_at IS NOT NULL OR free_lesson_sent_at IS NOT NULL OR EXISTS (
+        SELECT 1 FROM montanium_v10_delivery d
+        WHERE d.telegram_id=$1 AND d.touch='BFL' AND d.status IN ('sending','sent','uncertain')))`,
       [uid]
     );
     const r = rows[0];
     return r
       ? ({ uid, enrollment: r.enrollment_id, segment: r.segment, name: r.name } as Lead)
       : null;
+  }
+
+  async activeSeries(uid: number) {
+    return withTransaction(db => hasSeries(db, uid, [...pdfTouches, ...freeTouches]));
+  }
+
+  async hasPdf(uid: number) {
+    const { rowCount } = await pool.query(
+      'SELECT 1 FROM montanium_v10_people WHERE telegram_id=$1 AND coalesce(pdf_sent_at,pdf_at) IS NOT NULL',
+      [uid]
+    );
+    return Boolean(rowCount);
+  }
+
+  async recordPdf(lead: Lead, at: Date) {
+    await withTransaction(async db => {
+      await saveLead(db, { ...lead, enrollment: null });
+      await db.query(
+        'UPDATE montanium_v10_people SET pdf_sent_at=coalesce(pdf_sent_at,$2) WHERE telegram_id=$1',
+        [lead.uid, at]
+      );
+    });
+  }
+
+  async claimLesson(lead: Lead, request: string, source: LessonSource, at: Date) {
+    return withTransaction(async db => {
+      await saveLead(db, { ...lead, enrollment: null });
+      const { rowCount } = await db.query(
+        `INSERT INTO montanium_free_lesson_delivery
+          (request_key,telegram_id,enrollment_id,source_funnel,requested_at)
+          VALUES ($1,$2,$3,$4,$5) ON CONFLICT (request_key) DO NOTHING`,
+        [request, lead.uid, lead.enrollment, source, at]
+      );
+      return rowCount === 1;
+    });
+  }
+
+  async lessonDelivered(
+    lead: Lead, request: string, followup: LessonFollowup, at: Date, messageId: number
+  ) {
+    await withTransaction(async db => {
+      await saveLead(db, { ...lead, enrollment: null });
+      const { rowCount } = await db.query(
+        `UPDATE montanium_free_lesson_delivery SET telegram_message_id=$3
+          WHERE request_key=$1 AND telegram_id=$2 AND telegram_message_id IS NULL`,
+        [request, lead.uid, messageId]
+      );
+      if (!rowCount) return;
+      const first = await db.query(
+        `UPDATE montanium_v10_people SET free_lesson_sent_at=$2
+          WHERE telegram_id=$1 AND free_lesson_sent_at IS NULL`,
+        [lead.uid, at]
+      );
+      if (!first.rowCount || followup === 'none') return;
+      if (followup === 'ping') {
+        await queue(db, lead.uid, 'L15', new Date(at.getTime() + LESSON_PING_DELAY), this.evergreen, lead);
+      } else if (!(await hasSeries(db, lead.uid, pdfTouches))) {
+        for (const [touch, delay] of freeLessonSchedule) {
+          await queue(db, lead.uid, touch, new Date(at.getTime() + delay), this.evergreen, lead);
+        }
+      }
+    });
+  }
+
+  async pendingLessonReports(): Promise<(LessonReceipt & { request: string })[]> {
+    const { rows } = await pool.query(
+      `SELECT request_key,telegram_id,telegram_message_id,enrollment_id,source_funnel
+      FROM montanium_free_lesson_delivery WHERE reported_at IS NULL AND telegram_message_id IS NOT NULL
+      ORDER BY requested_at LIMIT 20`
+    );
+    return rows.map(row => ({
+      request: row.request_key, telegram_id: Number(row.telegram_id),
+      telegram_message_id: Number(row.telegram_message_id), enrollment_id: row.enrollment_id,
+      source_funnel: row.source_funnel,
+    }));
+  }
+
+  async markLessonReported(request: string) {
+    await pool.query(
+      'UPDATE montanium_free_lesson_delivery SET reported_at=now() WHERE request_key=$1',
+      [request]
+    );
+  }
+
+  async queueLessonBroadcast(leads: Lead[], at: Date) {
+    return withTransaction(async db => {
+      let queued = 0;
+      for (const lead of leads) {
+        await saveLead(db, { ...lead, enrollment: null });
+        const { rows } = await db.query(
+          'SELECT free_lesson_sent_at FROM montanium_v10_people WHERE telegram_id=$1',
+          [lead.uid]
+        );
+        if (rows[0].free_lesson_sent_at) continue;
+        if (await queue(db, lead.uid, 'BFL', at, this.evergreen, lead)) queued += 1;
+      }
+      return queued;
+    });
   }
 
   async historical(leads: Historical[]) {
@@ -107,7 +237,7 @@ export class MontaniumRepository {
           [lead.uid]
         );
         if (existing.rowCount) continue;
-        if (await queue(db, lead.uid, lead.touch, lead.at)) counts[lead.touch]++;
+        if (await queue(db, lead.uid, lead.touch, lead.at, this.evergreen)) counts[lead.touch]++;
       }
       return counts;
     });
@@ -152,9 +282,10 @@ export class MontaniumRepository {
   async expire(at: Date) {
     await pool.query(
       `UPDATE montanium_v10_delivery SET status='expired',changed_at=$1
-      WHERE status='pending' AND ($1::timestamptz >= $2
+      WHERE status='pending' AND ($1::timestamptz >= $2 AND
+        (touch='L1' OR NOT $5::boolean AND touch IN ('D1','D2','D3','D4','J1','J2'))
         OR touch='B1' AND $1 >= $3 OR touch='B2' AND $1 >= $4)`,
-      [at, new Date(OFFER_END), new Date(endsAt('B1')), new Date(endsAt('B2'))]
+      [at, new Date(OFFER_END), new Date(endsAt('B1')), new Date(endsAt('B2')), this.evergreen]
     );
   }
 
@@ -169,11 +300,13 @@ export class MontaniumRepository {
 
   async due(at: Date): Promise<Due[]> {
     const { rows } = await pool.query(
-      `SELECT p.telegram_id,p.enrollment_id,p.segment,p.name,d.touch
+      `SELECT p.telegram_id,coalesce(d.enrollment_id,p.enrollment_id) enrollment_id,p.segment,p.name,
+        d.touch,d.source_funnel
       FROM montanium_v10_delivery d JOIN montanium_v10_people p USING (telegram_id)
       WHERE d.status='pending' AND d.due_at<=$1 AND p.opted_out_at IS NULL AND p.stopped_at IS NULL
+      AND ($2::boolean OR d.touch NOT IN ('FL0','FL1','FL2','FL3','L15','BFL'))
       ORDER BY CASE WHEN d.touch LIKE 'J%' THEN 0 WHEN d.touch LIKE 'B%' THEN 1 ELSE 2 END,d.due_at,d.telegram_id LIMIT 60`,
-      [at]
+      [at, this.evergreen]
     );
     return rows.map((r) => ({
       uid: Number(r.telegram_id),
@@ -181,6 +314,7 @@ export class MontaniumRepository {
       segment: r.segment,
       name: r.name,
       touch: r.touch,
+      ...(r.source_funnel ? { source: r.source_funnel } : {}),
     }));
   }
 
@@ -192,8 +326,21 @@ export class MontaniumRepository {
           job.uid,
         ])
       ).rows[0];
-      if (!person || person.stopped_at || person.opted_out_at || now.getTime() >= endsAt(job.touch))
+      if (!person || person.stopped_at || person.opted_out_at
+          || now.getTime() >= endsAt(job.touch, this.evergreen))
         return false;
+      const joined = person.last_join_click_at ?? person.join_at;
+      const lessonSent = person.free_lesson_sent_at;
+      const shortFollowup = job.touch === 'FL0' || job.touch === 'L15';
+      if ((job.touch === 'BFL' && lessonSent) ||
+          (shortFollowup && joined && lessonSent && new Date(joined) >= new Date(lessonSent))) {
+        await db.query(
+          `UPDATE montanium_v10_delivery SET status='cancelled',changed_at=$3
+           WHERE telegram_id=$1 AND touch=$2 AND status='pending'`,
+          [job.uid, job.touch, now]
+        );
+        return false;
+      }
       const inFlight = (
         await db.query(
           `SELECT 1 FROM montanium_v10_delivery WHERE telegram_id=$1 AND status='sending'`,
@@ -203,8 +350,8 @@ export class MontaniumRepository {
       if (inFlight) return false;
       const afterTouch = person.last_touch_at ? new Date(person.last_touch_at).getTime() + DAY : 0;
       const afterJoin =
-        job.touch.startsWith('D') && person.join_at
-          ? new Date(person.join_at).getTime() + 2 * DAY
+        (job.touch.startsWith('D') || job.touch.startsWith('FL') || job.touch === 'L15') && joined
+          ? new Date(joined).getTime() + 2 * DAY
           : 0;
       const next = Math.max(afterTouch, afterJoin);
       if (next > now.getTime()) {
@@ -220,8 +367,8 @@ export class MontaniumRepository {
         [job.uid, job.touch, now]
       );
       if (result.rowCount !== 1) return false;
-      // D1 delivers the exercise and the free lesson. Only a sales message consumes the daily limit.
-      if (job.touch !== 'D1') {
+      // Invites to try the free material can be followed by the offer after delivery.
+      if (job.touch !== 'D1' && job.touch !== 'BFL') {
         await db.query('UPDATE montanium_v10_people SET last_touch_at=$2 WHERE telegram_id=$1', [
           job.uid,
           now,

@@ -58,6 +58,11 @@ const configSchema = Joi.object({
   MONTANIUM_V10_DELIVERY_PAUSED: Joi.boolean().default(false),
   MONTANIUM_V10_MEDIA_DIR: Joi.string().default('materials/montanium-v10'),
   MONTANIUM_PUBLIC_CHANNEL: Joi.string().pattern(/^@[a-zA-Z][a-zA-Z0-9_]{4,31}$/).allow('').default(''),
+  MONTANIUM_FREE_LESSON_CHAT_ID: Joi.string().pattern(/^-[1-9]\d{0,15}$/).allow('').default(''),
+  MONTANIUM_FREE_LESSON_MESSAGE_ID: Joi.number().integer().min(0).max(Number.MAX_SAFE_INTEGER).default(0),
+  MONTANIUM_V11_PAYMENT_URL: Joi.string().uri({ scheme: ['https'] }).allow('').default(''),
+  MONTANIUM_V11_MODULE_URL: Joi.string().uri({ scheme: ['https'] }).allow('').default(''),
+  MONTANIUM_V11_SCHOOL_URL: Joi.string().uri({ scheme: ['https'] }).allow('').default(''),
   // /old: personal "forever" prices from the Tribute history; an empty key keeps it off.
   // The offer links live only in the server .env: they are cheaper than the public page.
   TRIBUTE_API_KEY: Joi.string().optional().allow('').default(''),
@@ -106,6 +111,11 @@ export const config = {
     deliveryPaused: envVars.MONTANIUM_V10_DELIVERY_PAUSED as boolean,
     media: envVars.MONTANIUM_V10_MEDIA_DIR as string,
     publicChannel: envVars.MONTANIUM_PUBLIC_CHANNEL as string,
+    freeLessonChatId: envVars.MONTANIUM_FREE_LESSON_CHAT_ID as string,
+    freeLessonMessageId: envVars.MONTANIUM_FREE_LESSON_MESSAGE_ID as number,
+    januaryPaymentUrl: envVars.MONTANIUM_V11_PAYMENT_URL as string,
+    januaryModuleUrl: envVars.MONTANIUM_V11_MODULE_URL as string,
+    januarySchoolUrl: envVars.MONTANIUM_V11_SCHOOL_URL as string,
   },
   env: envVars.NODE_ENV as string,
   bot: {
