@@ -6,13 +6,25 @@ import { Due, Lead, MontaniumRepository } from '../repositories/MontaniumReposit
 import { TributeApi } from './TributeApi';
 import { TributeRecord, tributeSubscriptionId } from './OldOffer';
 import { OldOfferRepository } from '../repositories/OldOfferRepository';
-import { MontaniumCopy, endsAt, legacySegment, OFFER_END, PAYMENT_URL } from './MontaniumCopy';
+import {
+  MontaniumCopy,
+  Segment,
+  endsAt,
+  januaryOfferText,
+  legacySegment,
+  OFFER_END,
+  PAYMENT_URL,
+} from './MontaniumCopy';
+import { PublicChannelGate, membershipStatus } from './PublicChannelGate';
 import { StreamMaterials } from './StreamMaterials';
 import type { BridgeActions } from './CrmBridge';
 
 const fallbackJoin = 'mont10:join';
+const fallbackPdf = 'mont10:pdf';
+const fallbackLesson = 'mont10:lesson';
 const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
-const callbackType = /^(materials|join|broadcast_join\.(?:b1|b2))$/;
+const callbackType =
+  /^(materials|join|free_lesson_1|verify_materials|verify_direct|verify_lesson_1|broadcast_join\.(?:b1|b2))$/;
 const guardRetry = 10 * 60_000;
 
 interface Acknowledgement {
@@ -56,17 +68,8 @@ export function bridgeAcknowledgement(
   return result;
 }
 
-export function membershipStatus(
-  member: TelegramBot.ChatMember,
-  uid: number
-): 'inside' | 'outside' | 'unknown' {
-  if (!member?.user || member.user.id !== uid) return 'unknown';
-  if (
-    ['member', 'administrator', 'creator'].includes(member.status) ||
-    (member.status === 'restricted' && (member as { is_member?: boolean }).is_member)
-  )
-    return 'inside';
-  return ['left', 'kicked'].includes(member.status) ? 'outside' : 'unknown';
+function callbackData(lead: Lead, action: string, standalone: string): string {
+  return lead.enrollment ? `e:${lead.enrollment}:${action}` : standalone;
 }
 
 export function joinKeyboard(
@@ -76,7 +79,7 @@ export function joinKeyboard(
 ): TelegramBot.InlineKeyboardButton {
   return {
     text: label,
-    callback_data: lead.enrollment ? `e:${lead.enrollment}:${action}` : fallbackJoin,
+    callback_data: callbackData(lead, action, fallbackJoin),
   };
 }
 
@@ -88,6 +91,11 @@ export class MontaniumCampaign implements BridgeActions {
   private readonly media: string[];
   private readonly copy: MontaniumCopy;
   private readonly excluded: Set<number>;
+  private readonly gate: PublicChannelGate;
+  private readonly lessonFile: string;
+  private readonly deliveryPaused: boolean;
+  private lessonFileId: string | null = null;
+  private readonly sendingLesson = new Set<number>();
   private interval: NodeJS.Timeout | null = null;
   private running: Promise<void> | null = null;
   private readonly sendingJoin = new Set<number>();
@@ -100,13 +108,18 @@ export class MontaniumCampaign implements BridgeActions {
       tributeKey: string;
       links: string[];
       channel: string;
+      publicChannel: string;
       images: string;
       admins: number[];
+      deliveryPaused: boolean;
     },
     private readonly now = Date.now
   ) {
     this.channel = options.channel;
+    this.deliveryPaused = options.deliveryPaused;
     this.excluded = new Set(options.admins);
+    this.gate = new PublicChannelGate(bot, options.publicChannel, now);
+    this.lessonFile = path.join(options.images, 'python-introduction.mp4');
     this.tribute = new TributeApi({
       url: options.tributeUrl,
       apiKey: options.tributeKey,
@@ -127,6 +140,12 @@ export class MontaniumCampaign implements BridgeActions {
       this.media.some((file) => !fs.statSync(file, { throwIfNoEntry: false })?.isFile())
     )
       throw new Error('Montanium v10: invalid access checker or missing media');
+    const lesson = fs.statSync(this.lessonFile, { throwIfNoEntry: false });
+    if (!lesson?.isFile() || !lesson.size || lesson.size >= 50_000_000) {
+      throw new Error(
+        'Montanium v10 needs the first Python lesson within the Telegram video limit'
+      );
+    }
   }
   private readonly channel: string;
 
@@ -135,6 +154,10 @@ export class MontaniumCampaign implements BridgeActions {
     const member = await this.bot.getChatMember(this.channel, self.id);
     if (member.status !== 'administrator' && member.status !== 'creator')
       throw new Error('Montanium v10 requires bot admin rights to verify membership');
+    if (this.deliveryPaused) {
+      log.info('Montanium scheduled delivery paused');
+      return;
+    }
     this.interval = setInterval(() => this.kick(), 5000);
     this.kick();
   }
@@ -158,8 +181,9 @@ export class MontaniumCampaign implements BridgeActions {
     const input = verified(update);
     if (!input) return false;
     if (input.text === '/start materials' && !input.data) return true;
+    const parts = input.data?.split(':');
     return (
-      !!input.data && /^e:[^:]+:(?:materials|join|broadcast_join\.(?:b1|b2))$/.test(input.data)
+      parts?.length === 3 && parts[0] === 'e' && UUID.test(parts[1]) && callbackType.test(parts[2])
     );
   }
 
@@ -169,7 +193,12 @@ export class MontaniumCampaign implements BridgeActions {
     if (input.text === '/start materials' && !input.data) {
       const result = bridgeAcknowledgement(reply, 'direct_materials');
       await this.opt(input.uid, false);
-      await this.direct(input.uid, input.name, result?.enrollment_id ?? null);
+      await this.direct(
+        input.uid,
+        input.name,
+        result?.enrollment_id ?? null,
+        legacySegment(result?.segment)
+      );
       return;
     }
     const [prefix, enrollment, action] = (input.data ?? '').split(':');
@@ -182,29 +211,59 @@ export class MontaniumCampaign implements BridgeActions {
       segment: legacySegment(result.segment),
       name: input.name,
     };
-    if (action === 'materials') await this.pdf(lead, result.version >= 10);
-    else await this.join(lead, result.version >= 10 && action === 'join');
+    switch (action) {
+      case 'materials':
+      case 'verify_materials':
+        await this.pdf(lead, result.version >= 10, 'verify_materials');
+        break;
+      case 'verify_direct':
+        await this.pdf(lead, true, 'verify_direct');
+        break;
+      case 'free_lesson_1':
+      case 'verify_lesson_1':
+        await this.lesson(lead);
+        break;
+      default:
+        await this.join(lead, result.version >= 10 && action === 'join');
+    }
   }
 
-  async direct(uid: number, name: string | null, enrollment: string | null = null) {
-    await this.pdf({ uid, name, enrollment, segment: null }, true);
+  async direct(
+    uid: number,
+    name: string | null,
+    enrollment: string | null = null,
+    segment: Segment = null
+  ) {
+    await this.pdf({ uid, name, enrollment, segment }, true, 'verify_direct');
   }
 
   async opt(uid: number, stop: boolean) {
     await this.repo.opt(uid, stop);
   }
 
-  async localJoin(query: TelegramBot.CallbackQuery): Promise<boolean> {
-    if (query.data !== fallbackJoin) return false;
-    if (query.message?.chat.type !== 'private' || query.message.chat.id !== query.from.id)
+  async localCallback(query: TelegramBot.CallbackQuery): Promise<boolean> {
+    if (![fallbackJoin, fallbackPdf, fallbackLesson].includes(query.data ?? '')) return false;
+    if (
+      query.from.is_bot ||
+      query.message?.chat.type !== 'private' ||
+      query.message.chat.id !== query.from.id
+    )
       return true;
     await this.bot.answerCallbackQuery(query.id).catch(() => {});
+    if (query.data === fallbackPdf) {
+      const name =
+        [query.from.first_name, query.from.last_name].filter(Boolean).join(' ').trim() || null;
+      await this.direct(query.from.id, name);
+      return true;
+    }
     const lead = await this.repo.known(query.from.id);
-    if (lead) await this.join(lead, true);
+    if (lead && query.data === fallbackLesson) await this.lesson(lead);
+    if (lead && query.data === fallbackJoin) await this.join(lead, true);
     return true;
   }
 
-  private async pdf(lead: Lead, schedule: boolean) {
+  private async pdf(lead: Lead, schedule: boolean, retry: 'verify_direct' | 'verify_materials') {
+    if (!(await this.gate.allow(lead.uid, callbackData(lead, retry, fallbackPdf), 'PDF'))) return;
     await this.stream.send(lead.uid, lead.enrollment, {
       afterDocument: async () => {
         if (schedule && this.now() < OFFER_END && !this.excluded.has(lead.uid))
@@ -220,12 +279,43 @@ export class MontaniumCampaign implements BridgeActions {
     });
   }
 
+  private async lesson(lead: Lead) {
+    if (this.sendingLesson.has(lead.uid)) return;
+    this.sendingLesson.add(lead.uid);
+    try {
+      if (
+        !(await this.gate.allow(
+          lead.uid,
+          callbackData(lead, 'verify_lesson_1', fallbackLesson),
+          'первый урок'
+        ))
+      )
+        return;
+      const options = {
+        caption: '01 Знакомство с Python',
+        supports_streaming: true,
+        protect_content: true,
+      };
+      const sent = await this.bot.sendVideo(
+        lead.uid,
+        this.lessonFileId ?? fs.createReadStream(this.lessonFile),
+        options,
+        { filename: '01 Знакомство с Python.mp4', contentType: 'video/mp4' }
+      );
+      this.lessonFileId = sent.video?.file_id ?? this.lessonFileId;
+      if (!this.excluded.has(lead.uid))
+        await this.repo.anchor(lead, 'lesson', new Date(this.now()));
+    } finally {
+      this.sendingLesson.delete(lead.uid);
+    }
+  }
+
   private async join(lead: Lead, schedule: boolean) {
     if (this.sendingJoin.has(lead.uid)) return;
     this.sendingJoin.add(lead.uid);
     try {
       if (this.now() >= OFFER_END) {
-        await this.bot.sendMessage(lead.uid, 'декабрьское предложение Montanium закончилось');
+        await this.bot.sendMessage(lead.uid, januaryOfferText(this.now()));
         return;
       }
       if (schedule && !this.excluded.has(lead.uid))
@@ -290,6 +380,7 @@ export class MontaniumCampaign implements BridgeActions {
   }
 
   async tick() {
+    if (this.deliveryPaused) return;
     const now = new Date(this.now());
     await this.repo.recover(now);
     await this.repo.expire(now);
@@ -301,6 +392,7 @@ export class MontaniumCampaign implements BridgeActions {
   }
 
   private async deliver(job: Due) {
+    if (this.deliveryPaused) return;
     const deadline = endsAt(job.touch);
     if (this.now() >= deadline) return;
     if (this.excluded.has(job.uid)) {
@@ -330,7 +422,16 @@ export class MontaniumCampaign implements BridgeActions {
         await this.repo.finish(job, 'expired', new Date(this.now()));
         return;
       }
-      const options = { reply_markup: { inline_keyboard: [[button]] } };
+      const keyRows = [[button]];
+      if (job.touch === 'D1') {
+        keyRows.unshift([
+          {
+            text: 'Смотреть 1-й урок бесплатно',
+            callback_data: callbackData(job, 'free_lesson_1', fallbackLesson),
+          },
+        ]);
+      }
+      const options = { reply_markup: { inline_keyboard: keyRows } };
       if (copy.media) {
         const [reviews, lessons] = this.media;
         messageId = (await this.bot.sendPhoto(job.uid, reviews)).message_id;

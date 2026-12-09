@@ -1,14 +1,21 @@
 import fs from 'node:fs';
 
 export type Segment = 'work' | 'uni' | 'school' | null;
-export type Touch = 'J1' | 'J2' | 'D1' | 'D2' | 'D3' | 'D4' | 'B1' | 'B2';
+export type Touch = 'J1' | 'J2' | 'D1' | 'D2' | 'D3' | 'D4' | 'L1' | 'B1' | 'B2';
 
 export const OFFER_END = Date.parse('2026-12-31T23:59:00+03:00');
+export const JANUARY_START = Date.parse('2027-01-01T00:00:00+03:00');
+export const JANUARY_FOREVER_PRICE = '9900р';
 export const BROADCAST_WINDOWS = {
   B1: [Date.parse('2026-12-10T00:00:00+03:00'), Date.parse('2026-12-11T00:00:00+03:00')],
   B2: [Date.parse('2026-12-12T00:00:00+03:00'), Date.parse('2026-12-14T00:00:00+03:00')],
 } as const;
 export const PAYMENT_URL = 'https://t.me/tribute/app?startapp=sWi7';
+
+export function januaryOfferText(now: number): string {
+  const verb = now < JANUARY_START ? 'будет стоить' : 'стоит';
+  return `с 1 января Montanium навсегда ${verb} ${JANUARY_FOREVER_PRICE}`;
+}
 
 export function endsAt(touch: Touch): number {
   return touch === 'B1' || touch === 'B2' ? BROADCAST_WINDOWS[touch][1] : OFFER_END;
@@ -23,7 +30,7 @@ export function nameText(text: string, name: string | null): string {
 
 export function priceText(text: string): string {
   return text.replace(
-    /(?<!\d)(4[ \u00a0\u202f]?9[09]0|2[ \u00a0\u202f]?290|1[ \u00a0\u202f]?799|2[ \u00a0\u202f]?990|7[ \u00a0\u202f]?900|900)\s*(?:₽|р)/g,
+    /(?<![\d.,])(\d{1,2}[ \u00a0\u202f]\d{3}|\d+)[ \t\u00a0\u202f]*(?:₽|р(?![А-Яа-яЁё]))/g,
     (_, amount: string) => amount.replace(/\s/g, '').replace('4990', '4900') + 'р'
   );
 }
@@ -50,7 +57,19 @@ export class MontaniumCopy {
     if (priceFields.some((text) => !text || text.length > 4096 || priceText(text) !== text)) {
       throw new Error('Montanium v10: invalid offer copy');
     }
-    for (const key of ['J1', 'J2', 'D1', 'D2', 'D3', 'D4', 'B1', 'B2', 'B2_work', 'B2_school']) {
+    for (const key of [
+      'J1',
+      'J2',
+      'D1',
+      'D2',
+      'D3',
+      'D4',
+      'L1',
+      'B1',
+      'B2',
+      'B2_work',
+      'B2_school',
+    ]) {
       const item = this.config.touches[key];
       if (
         !item ||

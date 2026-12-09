@@ -78,4 +78,46 @@ withPostgres('Montanium delivery in PostgreSQL', () => {
     await repo.expire(new Date(OFFER_END));
     expect(await due(0)).toEqual([]);
   });
+
+  it('schedules one sales follow-up two hours after the lesson without counting D1 as a sale', async () => {
+    await repo.anchor(lead, 'pdf', at(0));
+    const [d1] = await due(DAY);
+    expect(d1.touch).toBe('D1');
+    expect(await repo.reserve(d1, at(DAY))).toBe(true);
+    await repo.finish(d1, 'sent', at(DAY), 105);
+
+    await Promise.all([
+      repo.anchor(lead, 'lesson', at(DAY + HOUR)),
+      repo.anchor(lead, 'lesson', at(DAY + HOUR)),
+    ]);
+    expect(await due(DAY + 3 * HOUR - 1)).toEqual([]);
+    const [l1] = await due(DAY + 3 * HOUR);
+    expect(l1.touch).toBe('L1');
+    expect(await repo.reserve(l1, at(DAY + 3 * HOUR))).toBe(true);
+    await repo.finish(l1, 'sent', at(DAY + 3 * HOUR), 106);
+    expect(
+      (
+        await pool.query(
+          "SELECT count(*) FROM montanium_v10_delivery WHERE telegram_id=$1 AND touch='L1'",
+          [lead.uid]
+        )
+      ).rows[0].count
+    ).toBe('1');
+  });
+
+  it('delays the lesson follow-up when a promotion went out less than 24 hours earlier', async () => {
+    await repo.anchor(lead, 'join', at(0));
+    const [j1] = await due(3 * HOUR);
+    expect(await repo.reserve(j1, at(3 * HOUR))).toBe(true);
+    await repo.finish(j1, 'sent', at(3 * HOUR), 107);
+    await repo.anchor(lead, 'lesson', at(4 * HOUR));
+
+    const [l1] = await due(6 * HOUR);
+    expect(l1.touch).toBe('L1');
+    expect(await repo.reserve(l1, at(6 * HOUR))).toBe(false);
+    const [j2] = await due(DAY);
+    expect(j2.touch).toBe('J2');
+    expect(await repo.reserve(j2, at(DAY))).toBe(false);
+    expect((await due(DAY + 3 * HOUR)).map((job) => job.touch)).toEqual(['J2', 'L1']);
+  });
 });

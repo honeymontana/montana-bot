@@ -62,10 +62,15 @@ export class MontanaBot {
     const crmBridge = CrmBridge.fromSettings(config.crmBridge);
     if (config.montaniumV10.enabled) {
       if (!crmBridge || !this.materials) throw new Error('Montanium v10 needs the CRM bridge and stream PDF');
-      this.campaign = new MontaniumCampaign(this.bot,this.materials,{
-        tributeUrl:config.oldOffer.subscribersUrl, tributeKey:config.oldOffer.apiKey,
-        links:[...config.oldOffer.montaniumLinks.split(','),config.oldOffer.oldUrl,config.oldOffer.loyalUrl,config.oldOffer.loyalRecentUrl],
-        channel:config.telegram.mainGroupId,images:config.montaniumV10.media,admins:config.telegram.adminIds,
+      this.campaign = new MontaniumCampaign(this.bot, this.materials, {
+        tributeUrl: config.oldOffer.subscribersUrl,
+        tributeKey: config.oldOffer.apiKey,
+        links: [...config.oldOffer.montaniumLinks.split(','), config.oldOffer.oldUrl, config.oldOffer.loyalUrl, config.oldOffer.loyalRecentUrl],
+        channel: config.telegram.mainGroupId,
+        images: config.montaniumV10.media,
+        admins: config.telegram.adminIds,
+        publicChannel: config.montaniumV10.publicChannel,
+        deliveryPaused: config.montaniumV10.deliveryPaused,
       });
     }
     if (crmBridge) {
@@ -285,7 +290,7 @@ export class MontanaBot {
 
     // Handle callback queries (inline buttons)
     this.bot.on('callback_query', async (query) => {
-      if (await this.campaign?.localJoin(query)) return;
+      if (await this.campaign?.localCallback(query)) return;
       await this.handleCallbackQuery(query);
     });
 
@@ -305,8 +310,9 @@ export class MontanaBot {
    */
   private answerCrmButton(update: TelegramBot.Update): boolean {
     const query = update.callback_query;
-    if (!query) return false;
-    const chatId = query.message?.chat.id ?? query.from.id;
+    if (this.campaign || !query || query.from.is_bot || query.message?.chat.type !== 'private'
+      || query.message.chat.id !== query.from.id) return false;
+    const chatId = query.message.chat.id;
     if (this.materials?.isRequestButton(query.data)) {
       void this.sendMaterials(chatId, this.materials.enrollmentOf(query.data));
       return true;
@@ -394,7 +400,8 @@ export class MontanaBot {
       log.info('Deep link accessed', { userId, param: deepLinkParam });
 
       if (this.materials?.isRequestStart(deepLinkParam)) {
-        if (this.campaign && msg.chat.type === 'private') {
+        if (msg.chat.type !== 'private' || chatId !== userId) return;
+        if (this.campaign) {
           const name=[msg.from?.first_name,msg.from?.last_name].filter(Boolean).join(' ').trim() || null;
           await this.campaign.direct(chatId,name);
         } else await this.sendMaterials(chatId);
