@@ -9,6 +9,7 @@ import {
 } from '../../services/MontaniumCampaign';
 import { membershipStatus } from '../../services/PublicChannelGate';
 import {
+  JANUARY_START,
   MontaniumCopy,
   nameText,
   OFFER_END,
@@ -43,6 +44,12 @@ beforeEach(() => {
   jest.spyOn(MontaniumRepository.prototype, 'defer').mockResolvedValue(undefined);
   jest.spyOn(MontaniumRepository.prototype, 'stop').mockResolvedValue(undefined);
   jest.spyOn(MontaniumRepository.prototype, 'canContinue').mockResolvedValue(true);
+  jest.spyOn(MontaniumRepository.prototype, 'recordPdf').mockResolvedValue(undefined);
+  jest.spyOn(MontaniumRepository.prototype, 'hasPdf').mockResolvedValue(false);
+  jest.spyOn(MontaniumRepository.prototype, 'activeSeries').mockResolvedValue(false);
+  jest.spyOn(MontaniumRepository.prototype, 'claimLesson').mockResolvedValue(true);
+  jest.spyOn(MontaniumRepository.prototype, 'lessonDelivered').mockResolvedValue(undefined);
+  jest.spyOn(MontaniumRepository.prototype, 'pendingLessonReports').mockResolvedValue([]);
   jest.spyOn(OldOfferRepository.prototype, 'hasGrant').mockResolvedValue(false);
   jest.spyOn(TributeApi.prototype, 'subscribers').mockResolvedValue([
     {
@@ -57,7 +64,7 @@ beforeEach(() => {
   ]);
 });
 
-function setup(now = OFFER_END - 60_000, deliveryPaused = false) {
+function setup(now = OFFER_END - 60_000, deliveryPaused = false, freeLesson = false) {
   const photos = fs.mkdtempSync(path.join(os.tmpdir(), 'montanium-test-'));
   tempDirectories.push(photos);
   const reply = { text: 'пример, {{name}}', label: 'Вступить', media: true };
@@ -86,6 +93,8 @@ function setup(now = OFFER_END - 60_000, deliveryPaused = false) {
     ),
     sendPhoto: jest.fn().mockResolvedValue({ message_id: 1 }),
     sendMessage: jest.fn().mockResolvedValue({ message_id: 2 }),
+    editMessageText: jest.fn().mockResolvedValue(true),
+    copyMessage: jest.fn().mockResolvedValue({ message_id: 84 }),
     sendVideo: jest.fn(async (_chat: number, video: string | fs.ReadStream) => {
       if (typeof video !== 'string') {
         await new Promise<void>((resolve, reject) => {
@@ -107,6 +116,13 @@ function setup(now = OFFER_END - 60_000, deliveryPaused = false) {
       images: photos,
       admins: [],
       deliveryPaused,
+      freeLesson: freeLesson ? {
+        media: { chatId: '-1002468', messageId: 37 },
+        report: jest.fn().mockResolvedValue(true),
+        januaryPaymentUrl: 'https://t.me/tribute/app?startapp=club',
+        januaryModuleUrl: 'https://t.me/tribute/app?startapp=python',
+        januarySchoolUrl: 'https://t.me/tribute/app?startapp=school',
+      } : undefined,
     },
     () => now
   );
@@ -114,14 +130,14 @@ function setup(now = OFFER_END - 60_000, deliveryPaused = false) {
   return { campaign, bot, copy, stream };
 }
 
-function tap(action: string) {
+function tap(action: string, receipt = 42) {
   return {
-    update_id: 42,
+    update_id: receipt,
     callback_query: {
       id: 'callback',
       from: { id: uid, first_name: 'Viewer' },
       data: `e:${enrollment}:${action}`,
-      message: { chat: { id: uid, type: 'private' } },
+      message: { message_id: 14, chat: { id: uid, type: 'private' } },
     },
   } as TelegramBot.Update;
 }
@@ -129,6 +145,102 @@ function tap(action: string) {
 function acknowledgement(action: string) {
   return { montanium: { enrollment_id: enrollment, version: 10, action, segment: 'work' } };
 }
+
+function lessonAck(action: string, chosen: Record<string, unknown> = {}) {
+  return { montanium: { enrollment_id: enrollment, version: 1, action, source_funnel: 'yt_python_base',
+    ...chosen } };
+}
+
+function freeStart(source: string) {
+  return {
+    update_id: 8,
+    message: { message_id: 13, text: '/start ' + source,
+      from: { id: uid, first_name: 'Viewer' }, chat: { id: uid, type: 'private' } },
+  } as TelegramBot.Update;
+}
+
+it('opens the free lesson through one survey message and copies it only after the subscription check', async () => {
+  const { campaign, bot } = setup(OFFER_END - 86_400_000, false, true);
+  const start = freeStart('yt_python_base');
+  expect(campaign.accepts(start)).toBe(true);
+  await campaign.handle(start, lessonAck('free_lesson_start'));
+  expect(bot.sendMessage.mock.lastCall?.[2].reply_markup.inline_keyboard.map((row: { text: string }[]) => row[0].text))
+    .toEqual(['Смотреть урок бесплатно', 'Сразу зайти в Montanium']);
+  await campaign.handle(tap('free_lesson', 9), lessonAck('free_lesson'));
+  await campaign.handle(tap('fl_segment.work', 10), lessonAck('fl_segment.work', { segment: 'work' }));
+  expect(bot.editMessageText.mock.calls.map(([text, options]) => [text, options.message_id])).toEqual([
+    [expect.stringContaining('1 из 2'), 14], [expect.stringContaining('2 из 2'), 14],
+  ]);
+  const answer = { segment: 'work', experience: 'tried' };
+  await campaign.handle(tap('fl_experience.tried', 11), lessonAck('fl_experience.tried', answer));
+  expect(bot.copyMessage).not.toHaveBeenCalled();
+  expect(bot.sendMessage.mock.lastCall?.[2].reply_markup.inline_keyboard[1][0].text)
+    .toBe('Я подписался, открыть урок');
+  bot.getChatMember.mockImplementation(async (chat, user) =>
+    member(user === botId ? 'administrator' : chat === publicChannel ? 'member' : 'left', user)
+  );
+  await campaign.handle(tap('free_lesson_verify', 12), lessonAck('free_lesson_verify', answer));
+  expect(bot.copyMessage).toHaveBeenCalledWith(uid, '-1002468', 37, expect.objectContaining({
+    protect_content: true,
+    caption: expect.stringContaining('один из первых уроков'),
+    reply_markup: { inline_keyboard: [[joinKeyboard(lead)]] },
+  }));
+  expect(MontaniumRepository.prototype.lessonDelivered).toHaveBeenCalledWith(
+    expect.objectContaining({ source: 'yt_python_base' }), '12', 'series', expect.any(Date), 84
+  );
+});
+
+it.each([
+  ['free_lesson_1', 'pdf_drip'], ['send_free_lesson_existing', 'existing_broadcast'],
+])('uses the same asset for %s and keeps it outside the new funnel', async (action, source) => {
+  const { campaign, bot } = setup(OFFER_END - 90_000, false, true);
+  await campaign.handle(tap(action), acknowledgement(action));
+  expect(bot.getChatMember.mock.calls).toEqual([['-1001', uid]]);
+  expect(bot.editMessageText).not.toHaveBeenCalled();
+  expect(bot.copyMessage).toHaveBeenCalledWith(uid, '-1002468', 37, expect.objectContaining({ protect_content: true }));
+  expect(MontaniumRepository.prototype.lessonDelivered).toHaveBeenCalledWith(
+    expect.objectContaining({ source }), '42', 'ping', expect.any(Date), 84
+  );
+  expect(MontaniumRepository.prototype.anchor).not.toHaveBeenCalled();
+});
+
+it('gives existing leads the asset without activating another series', async () => {
+  const { campaign, bot } = setup(OFFER_END - 90_000, false, true);
+  jest.spyOn(MontaniumRepository.prototype, 'activeSeries').mockResolvedValue(true);
+  await campaign.handle(freeStart('yt_python_base'), lessonAck('free_lesson_start'));
+  expect(bot.sendMessage).not.toHaveBeenCalled();
+  expect(bot.copyMessage).toHaveBeenCalledTimes(1);
+  expect(MontaniumRepository.prototype.lessonDelivered).toHaveBeenCalledWith(
+    expect.objectContaining({ source: 'yt_python_base' }), '8', 'none', expect.any(Date), 84
+  );
+});
+
+it('gives a member the lesson without a sales button or scheduled follow-up', async () => {
+  const { campaign, bot } = setup(OFFER_END - 90_000, false, true);
+  bot.getChatMember.mockResolvedValueOnce(member('member'));
+  await campaign.handle(freeStart('yt_python_base'), lessonAck('free_lesson_start'));
+  expect(bot.copyMessage).toHaveBeenCalledWith(uid, '-1002468', 37, {
+    caption: expect.stringContaining('Ты уже в клубе'), protect_content: true,
+  });
+  expect(MontaniumRepository.prototype.lessonDelivered).toHaveBeenCalledWith(
+    expect.anything(), '8', 'none', expect.any(Date), 84
+  );
+  expect(MontaniumRepository.prototype.stop).toHaveBeenCalledWith(uid, 'access');
+});
+
+it('switches to the January prices and keeps the school link private until verified', async () => {
+  const { campaign, bot } = setup(JANUARY_START, false, true);
+  const join = tap('join');
+  await campaign.handle(join, lessonAck('join', { segment: 'school' }));
+  const [first, second] = [bot.sendMessage.mock.lastCall, await campaign.handle(tap('join', 43),
+    lessonAck('join', { segment: 'school', school_verified: true })).then(() => bot.sendMessage.mock.lastCall)];
+  expect(first?.[1]).toContain('2990р');
+  expect(first?.[1]).toContain('9900р');
+  expect(first?.[1]).toContain('2500р');
+  expect(first?.[1]).not.toContain('4900р');
+  expect(JSON.stringify(first?.[2])).not.toContain('3900р');
+  expect(JSON.stringify(second?.[2])).toContain('3900р');
+});
 
 it('recognizes only its valid CRM acknowledgment and uses a Telegram callback', () => {
   const ack = { montanium: { enrollment_id: enrollment, version: 10, action: 'join' } };

@@ -1,7 +1,9 @@
 import fs from 'node:fs';
 
 export type Segment = 'work' | 'uni' | 'school' | null;
-export type Touch = 'J1' | 'J2' | 'D1' | 'D2' | 'D3' | 'D4' | 'L1' | 'B1' | 'B2';
+export type LegacyTouch = 'J1' | 'J2' | 'D1' | 'D2' | 'D3' | 'D4' | 'L1' | 'B1' | 'B2';
+export type LessonTouch = 'FL0' | 'FL1' | 'FL2' | 'FL3' | 'L15' | 'BFL';
+export type Touch = LegacyTouch | LessonTouch;
 
 export const OFFER_END = Date.parse('2026-12-31T23:59:00+03:00');
 export const JANUARY_START = Date.parse('2027-01-01T00:00:00+03:00');
@@ -17,8 +19,11 @@ export function januaryOfferText(now: number): string {
   return `с 1 января Montanium навсегда ${verb} ${JANUARY_FOREVER_PRICE}`;
 }
 
-export function endsAt(touch: Touch): number {
-  return touch === 'B1' || touch === 'B2' ? BROADCAST_WINDOWS[touch][1] : OFFER_END;
+export function endsAt(touch: Touch, evergreen = false): number {
+  if (touch === 'B1' || touch === 'B2') return BROADCAST_WINDOWS[touch][1];
+  if (touch === 'L1') return OFFER_END;
+  return evergreen || touch.startsWith('FL') || touch === 'L15' || touch === 'BFL'
+    ? Infinity : OFFER_END;
 }
 
 export function nameText(text: string, name: string | null): string {
@@ -95,7 +100,7 @@ export class MontaniumCopy {
     return this.config.pdf[segment ?? 'fallback'];
   }
 
-  touch(touch: Touch, segment: Segment, name: string | null) {
+  touch(touch: LegacyTouch, segment: Segment, name: string | null) {
     const key =
       touch === 'B2' && (segment === 'work' || segment === 'school') ? 'B2_' + segment : touch;
     const template = this.config.touches[key];
