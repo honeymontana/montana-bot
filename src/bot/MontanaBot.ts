@@ -20,6 +20,12 @@ import { UserToRemove } from '../types';
 
 /** How long the bot waits for a nickname after the button is pressed */
 const NICKNAME_PROMPT_TTL_MS = 5 * 60 * 1000;
+const QA_REFERRAL_START = 'from_qa_under18';
+const QA_WELCOME =
+  'Йоу, это Монтана!\n\n' +
+  'Если хочешь начать кодить пораньше, загляни в Montanium. Внутри уроки Python с нуля, ' +
+  'чат с ребятами и гайд о том, как искать первые проекты и работу в IT до 18 лет.\n\n' +
+  'Буду рад видеть тебя там!';
 
 export class MontanaBot {
   private bot: TelegramBot;
@@ -59,7 +65,7 @@ export class MontanaBot {
     }
 
     // GigaCRM funnel links and buttons go to the CRM; everything else stays here.
-    const crmBridge = CrmBridge.fromSettings(config.crmBridge);
+    const crmBridge = CrmBridge.fromSettings(config.crmBridge, [QA_REFERRAL_START]);
     if (config.montaniumV10.enabled) {
       if (!crmBridge || !this.materials) throw new Error('Montanium v10 needs the CRM bridge and stream PDF');
       this.campaign = new MontaniumCampaign(this.bot, this.materials, {
@@ -75,7 +81,12 @@ export class MontanaBot {
     }
     if (crmBridge) {
       this.join = config.join.event ? new JoinButton(this.bot, config.join) : null;
-      attachCrmBridge(this.bot, crmBridge, (update) => this.answerCrmButton(update), this.campaign ?? undefined);
+      attachCrmBridge(
+        this.bot,
+        crmBridge,
+        (update) => this.answerCrmUpdate(update),
+        this.campaign ?? undefined
+      );
       log.info('CRM funnel bridge enabled');
     }
 
@@ -198,7 +209,7 @@ export class MontanaBot {
 
     // Command: /start with deep link support
     this.bot.onText(/^\/start(?:\s+(.+))?$/, async (msg, match) => {
-      await this.handleStart(msg, match?.[1]);
+      await this.handleStart(msg, match?.[1]?.trim());
     });
 
     if (this.oldOffer) {
@@ -305,10 +316,25 @@ export class MontanaBot {
   }
 
   /**
-   * CRM buttons the bot answers itself; the CRM still records the press.
+   * CRM updates the bot answers itself while GigaCRM records the interaction.
    * Returns true when the bot answered, so a CRM outage shows no error.
    */
-  private answerCrmButton(update: TelegramBot.Update): boolean {
+  private answerCrmUpdate(update: TelegramBot.Update): boolean {
+    const message = update.message;
+    const command = message?.text?.trim().split(/\s+/);
+    if (
+      message?.chat.type === 'private' &&
+      message.chat.id === message.from?.id &&
+      !message.from.is_bot &&
+      command?.length === 2 &&
+      command[0] === '/start' &&
+      command[1] === QA_REFERRAL_START
+    ) {
+      void this.handleStart(message, QA_REFERRAL_START).catch(() => {
+        log.error('Could not send the QA referral welcome', { updateId: update.update_id });
+      });
+      return true;
+    }
     const query = update.callback_query;
     if (this.campaign || !query || query.from.is_bot || query.message?.chat.type !== 'private'
       || query.message.chat.id !== query.from.id) return false;
@@ -382,7 +408,12 @@ export class MontanaBot {
 
     if (!userId) return;
 
-    if (msg.chat.type === 'private') await this.campaign?.opt(userId,false);
+    const fromQa =
+      deepLinkParam === QA_REFERRAL_START &&
+      msg.chat.type === 'private' &&
+      chatId === userId &&
+      !msg.from?.is_bot;
+    if (msg.chat.type === 'private' && !fromQa) await this.campaign?.opt(userId, false);
 
     // Save user to database
     await this.userRepo.create({
@@ -447,6 +478,23 @@ export class MontanaBot {
 
     // Check if user has access to Montana
     const { isInMainGroup } = await this.membershipService.checkMainGroupMembership(userId);
+    const offerAvailable = !isInMainGroup && (!this.campaign || Date.now() < OFFER_END);
+    if (fromQa) {
+      const welcome = isInMainGroup
+        ? 'Йоу, это Монтана! У тебя уже есть доступ к Montanium. Уроки и гайд про первые проекты ждут тебя в канале.'
+        : QA_WELCOME;
+      const options = offerAvailable
+        ? {
+            reply_markup: {
+              inline_keyboard: [
+                [{ text: 'Посмотреть условия вступления', url: config.telegram.subscriptionUrl }],
+              ],
+            },
+          }
+        : undefined;
+      await this.bot.sendMessage(chatId, welcome, options);
+      return;
+    }
 
     let welcomeMessage = `
 Добро пожаловать в Montana Helper Bot
@@ -463,7 +511,7 @@ export class MontanaBot {
     `;
 
     // Add subscription link if user doesn't have access
-    if (!isInMainGroup && (!this.campaign || Date.now() < OFFER_END)) {
+    if (offerAvailable) {
       welcomeMessage += `\n\nКупить подписку: ${config.telegram.subscriptionUrl}`;
     }
 

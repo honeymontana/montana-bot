@@ -18,6 +18,8 @@ export interface CrmBridgeOptions {
   secret: string;
   /** /start payload prefixes owned by GigaCRM funnels, e.g. "f_" */
   startPrefixes: string[];
+  /** Exact /start parameters handled locally and recorded in GigaCRM. */
+  startParameters?: string[];
   /** callback_data prefixes owned by GigaCRM buttons, e.g. "e:" */
   callbackPrefixes: string[];
   timeoutMs?: number;
@@ -59,18 +61,21 @@ export class CrmBridge {
   }
 
   /** Returns null when the bridge is not configured, leaving the bot unchanged. */
-  static fromSettings(settings: CrmBridgeSettings): CrmBridge | null {
+  static fromSettings(settings: CrmBridgeSettings, startParameters: string[] = []): CrmBridge | null {
     if (!settings.url || !settings.secret) return null;
     if (!settings.url.startsWith('https://')) {
       throw new Error('CRM_BRIDGE_URL must use https');
     }
     const startPrefixes = prefixes(settings.startPrefixes);
     const callbackPrefixes = prefixes(settings.callbackPrefixes);
-    if (startPrefixes.length === 0 && callbackPrefixes.length === 0) return null;
+    if (startPrefixes.length === 0 && callbackPrefixes.length === 0 && startParameters.length === 0) {
+      return null;
+    }
     return new CrmBridge({
       url: settings.url,
       secret: settings.secret,
       startPrefixes,
+      startParameters,
       callbackPrefixes,
     });
   }
@@ -86,7 +91,10 @@ export class CrmBridge {
     if (!message || message.chat?.type !== 'private' || !message.text) return false;
     const command = START_COMMAND.exec(message.text);
     if (!command) return false;
-    return this.options.startPrefixes.some((prefix) => command[1].startsWith(prefix));
+    return (
+      this.options.startParameters?.includes(command[1]) === true ||
+      this.options.startPrefixes.some((prefix) => command[1].startsWith(prefix))
+    );
   }
 
   /** Delivers the raw update. GigaCRM deduplicates by update_id, so retries are safe. */
@@ -135,7 +143,7 @@ export class CrmBridge {
  * Routes CRM updates to GigaCRM before node-telegram-bot-api dispatches them.
  * If GigaCRM is unavailable, a funnel /start falls back to the regular welcome
  * (with the subscription link) and a funnel button gets a short notice, unless
- * the bot already answered that button itself (onForward returned true).
+ * the bot already handled the update itself (onForward returned true).
  */
 export function attachCrmBridge(
   bot: BridgeBot,
@@ -168,7 +176,7 @@ export function attachCrmBridge(
           );
           return;
         }
-        processUpdate(update);
+        if (!handledHere) processUpdate(update);
       })
       .catch((error) => {
         log.error('CRM bridge fallback failed', {
