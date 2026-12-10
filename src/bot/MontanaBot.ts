@@ -68,9 +68,14 @@ export class MontanaBot {
     const crmBridge = CrmBridge.fromSettings(config.crmBridge, [QA_REFERRAL_START]);
     if (config.montaniumV10.enabled) {
       if (!crmBridge || !this.materials) throw new Error('Montanium v10 needs the CRM bridge and stream PDF');
-      const { freeLessonChatId, freeLessonMessageId } = config.montaniumV10;
+      const { freeLessonChatId, freeLessonMessageId, courseVideoIds } = config.montaniumV10;
       if (Boolean(freeLessonChatId) !== Boolean(freeLessonMessageId)) {
         throw new Error('Montanium free lesson requires a storage chat and a message ID');
+      }
+      const videoIds = courseVideoIds ? courseVideoIds.split(',').map(Number) : [];
+      if (videoIds.length && (!freeLessonChatId || videoIds.some(id => !Number.isSafeInteger(id) || id === freeLessonMessageId)
+          || new Set(videoIds).size !== videoIds.length)) {
+        throw new Error('Montanium mini-course needs distinct video posts in the shared storage chat');
       }
       this.campaign = new MontaniumCampaign(this.bot, this.materials, {
         tributeUrl: config.oldOffer.subscribersUrl,
@@ -81,6 +86,9 @@ export class MontanaBot {
         admins: config.telegram.adminIds,
         publicChannel: config.montaniumV10.publicChannel,
         deliveryPaused: config.montaniumV10.deliveryPaused,
+        courseMedia: videoIds.length
+          ? { chatId: freeLessonChatId, ids: [videoIds[0], videoIds[1], videoIds[2], videoIds[3]] }
+          : undefined,
         freeLesson: freeLessonChatId ? {
           media: { chatId: freeLessonChatId, messageId: freeLessonMessageId },
           report: receipt => crmBridge.reportLesson(receipt),

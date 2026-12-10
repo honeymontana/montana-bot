@@ -1,0 +1,175 @@
+import type TelegramBot from 'node-telegram-bot-api';
+import { closeDatabase, pool } from '../../database/connection';
+import { EvergreenPythonRepository } from '../../repositories/EvergreenPythonRepository';
+import type { CourseLead } from '../../repositories/EvergreenPythonRepository';
+import { DAY, HOUR, MontaniumRepository } from '../../repositories/MontaniumRepository';
+import { EvergreenPython } from '../../services/EvergreenPython';
+import { OFFER_END } from '../../services/MontaniumCopy';
+import type { PublicChannelGate } from '../../services/PublicChannelGate';
+
+const withPostgres =
+  process.env.CI === 'true' || process.env.RUN_MONTANIUM_PG === '1' ? describe : describe.skip;
+
+withPostgres('Evergreen Python in PostgreSQL', () => {
+  const minute = 60_000;
+  const lead: CourseLead = {
+    uid: 900000015, enrollment: '0ca0375a-d411-44d7-9c5d-884ea83c1e15',
+    source: 'eg_python_OEliDYn', segment: 'work', name: 'Viewer', course: true,
+  };
+  const initial = Date.parse('2026-12-10T12:00:00+03:00');
+  const at = (offset: number) => new Date(initial + offset);
+  const repo = new EvergreenPythonRepository();
+  const sales = new MontaniumRepository(true, true);
+
+  function fixture(ids: readonly [number, number, number, number?] = [10, 11, 12, 13]) {
+    let now = initial;
+    let messageId = 100;
+    const sent = () => Promise.resolve({ message_id: ++messageId });
+    const bot = { sendMessage: jest.fn(sent), editMessageText: jest.fn(sent), copyMessage: jest.fn(sent) };
+    const gate = { allow: jest.fn(async () => true) };
+    const hooks = {
+      access: jest.fn<Promise<'outside' | 'inside' | 'unknown'>, [number]>(async () => 'outside'),
+      stop: jest.fn(async () => {}),
+      finish: jest.fn(async () => {}),
+      report: jest.fn(async () => true),
+    };
+    const course = new EvergreenPython(
+      bot as unknown as TelegramBot, gate as unknown as PublicChannelGate,
+      { chatId: '-123', ids }, hooks, () => now,
+    );
+    return { course, bot, gate, hooks, move: (offset: number) => { now += offset; },
+      setClock: (timestamp: number) => { now = timestamp; } };
+  }
+
+  beforeAll(() => {
+    if (process.env.NODE_ENV !== 'test' || !process.env.DB_NAME?.endsWith('_test')) {
+      throw new Error('Tests require a disposable database');
+    }
+  });
+
+  afterEach(async () => {
+    await pool.query('DELETE FROM montanium_eg_python_lessons WHERE enrollment_id=$1', [lead.enrollment]);
+    await pool.query('DELETE FROM montanium_eg_python_runs WHERE enrollment_id=$1', [lead.enrollment]);
+    await pool.query('DELETE FROM montanium_free_lesson_delivery WHERE telegram_id=$1', [lead.uid]);
+    await pool.query('DELETE FROM montanium_v10_delivery WHERE telegram_id=$1', [lead.uid]);
+    await pool.query('DELETE FROM montanium_v10_people WHERE telegram_id=$1', [lead.uid]);
+  });
+
+  afterAll(closeDatabase);
+
+  it('edits the survey, checks subscription and advances after one protected copy per lesson', async () => {
+    const { course, bot, gate, hooks, move } = fixture();
+    await course.start(lead);
+    await course.continue({ ...lead, segment: null }, null, 40, false);
+    await course.continue(lead, null, 40, false);
+    expect(bot.editMessageText).toHaveBeenNthCalledWith(1, expect.stringContaining('1 из 2'),
+      expect.objectContaining({ message_id: 40 }));
+    expect(bot.editMessageText).toHaveBeenNthCalledWith(2, expect.stringContaining('2 из 2'),
+      expect.objectContaining({ message_id: 40 }));
+    gate.allow.mockResolvedValueOnce(false);
+    await course.continue(lead, 'zero', 40, false);
+    expect(await repo.current(lead)).toBeUndefined();
+    await course.continue(lead, 'zero', 41, true);
+    expect(bot.sendMessage).toHaveBeenLastCalledWith(lead.uid, expect.stringContaining('Урок 1 из 3'),
+      expect.objectContaining({ reply_markup: { inline_keyboard: [[{
+        text: 'Смотреть урок 1', callback_data: `e:${lead.enrollment}:eg_watch1`,
+      }]] } }));
+
+    move(10 * minute);
+    const [reminder] = await repo.due(at(10 * minute));
+    await Promise.all([course.video(lead, 1), course.video(lead, 1)]);
+    expect(await repo.advance(reminder, at(10 * minute))).toBe(false);
+    expect(bot.copyMessage).toHaveBeenCalledTimes(1);
+    expect(bot.copyMessage).toHaveBeenLastCalledWith(lead.uid, '-123', 10,
+      { caption: 'Урок 1 из 3', protect_content: true });
+
+    move(13 * minute - 1);
+    await course.tick(() => true);
+    expect((await repo.current(lead))?.opened).toBe(1);
+    move(1);
+    await course.tick(() => true);
+    await course.video(lead, 2);
+    move(13 * minute);
+    await course.tick(() => true);
+    await course.video(lead, 3);
+    expect(bot.copyMessage).toHaveBeenLastCalledWith(lead.uid, '-123', 12, expect.objectContaining({
+      caption: 'Урок 3 из 3', protect_content: true,
+      reply_markup: { inline_keyboard: [[{
+        text: 'Вступить в Montanium', callback_data: `e:${lead.enrollment}:join`,
+      }]] },
+    }));
+    move(15 * minute);
+    await Promise.all([course.tick(() => true), course.tick(() => true)]);
+    expect(hooks.finish).toHaveBeenCalledTimes(1);
+    await course.report();
+    await course.report();
+    expect(hooks.report).toHaveBeenCalledTimes(3);
+    expect(hooks.report).toHaveBeenLastCalledWith(expect.objectContaining({
+      lesson_number: 3, source_funnel: lead.source, enrollment_id: lead.enrollment,
+    }));
+  });
+
+  it('sends an unwatched reminder once and advances thirty minutes after it', async () => {
+    const { course, bot, move } = fixture();
+    await course.continue(lead, 'zero', 40, false);
+    move(10 * minute);
+    await Promise.all([course.tick(() => true), course.tick(() => true)]);
+    expect(bot.sendMessage).toHaveBeenCalledTimes(2);
+    move(30 * minute);
+    await course.tick(() => true);
+    expect((await repo.current(lead))?.opened).toBe(2);
+    expect(bot.copyMessage).not.toHaveBeenCalled();
+  });
+
+  it('unlocks all lessons for members and uses the January version without sales buttons', async () => {
+    const { course, bot, hooks, setClock } = fixture();
+    setClock(OFFER_END + minute);
+    hooks.access.mockResolvedValue('inside');
+    await course.start(lead);
+    await course.video(lead, 3);
+    expect(bot.copyMessage).toHaveBeenCalledWith(lead.uid, '-123', 13,
+      { caption: 'Урок 3 из 3', protect_content: true });
+    expect((await repo.current(lead))?.action).toBeNull();
+    expect(hooks.finish).not.toHaveBeenCalled();
+  });
+
+  it('uses the summary after the December cutoff when a new video has not been configured', async () => {
+    const { course, bot, hooks, setClock } = fixture([10, 11, 12]);
+    setClock(OFFER_END);
+    hooks.access.mockResolvedValue('inside');
+    await course.start(lead);
+    await course.video(lead, 3);
+    expect(bot.copyMessage).not.toHaveBeenCalled();
+    expect(bot.sendMessage).toHaveBeenLastCalledWith(lead.uid, expect.stringContaining('Обновляю видео'), {});
+    await course.report();
+    expect(hooks.report).not.toHaveBeenCalled();
+  });
+
+  it('queues the sample ping twelve minutes after delivery and cancels it after a join click', async () => {
+    const request = 'eg-sample:' + lead.enrollment;
+    expect(await sales.claimLesson(lead, request, lead.source, at(0), true)).toBe(true);
+    expect(await sales.claimLesson(lead, request, lead.source, at(0), true)).toBe(false);
+    await sales.lessonDelivered(lead, request, 'eg_ping', at(0), 400);
+    expect(await sales.due(at(12 * minute - 1))).toEqual([]);
+    await sales.anchor(lead, 'join', at(1));
+    const [ping] = await sales.due(at(12 * minute));
+    expect(ping.touch).toBe('EGL12');
+    expect(await sales.reserve(ping, at(12 * minute))).toBe(false);
+  });
+
+  it('keeps new jobs invisible to the old worker and pauses the drip for forty-eight hours after join', async () => {
+    expect(await sales.beginCourseDrip(lead, at(0))).toBe(true);
+    await sales.anchor(lead, 'pdf', at(0));
+    expect(await new MontaniumRepository(true).due(at(0))).toEqual([]);
+    const [offer] = await sales.due(at(0));
+    expect(offer.touch).toBe('EG0');
+    expect(await sales.reserve(offer, at(0))).toBe(true);
+    await sales.finish(offer, 'sent', at(0), 300);
+    await sales.anchor(lead, 'join', at(HOUR));
+    const jobs = await sales.due(at(DAY + minute));
+    const dayOne = jobs.find(job => job.touch === 'EGD1')!;
+    expect(await sales.reserve(dayOne, at(DAY + minute))).toBe(false);
+    expect((await sales.due(at(2 * DAY))).some(job => job.touch === 'EGD1')).toBe(false);
+    expect((await sales.due(at(2 * DAY + HOUR))).some(job => job.touch === 'EGD1')).toBe(true);
+  });
+});

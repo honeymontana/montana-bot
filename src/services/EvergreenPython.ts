@@ -1,0 +1,187 @@
+import type TelegramBot from 'node-telegram-bot-api';
+import { log } from '../utils/logger';
+import { EvergreenPythonRepository } from '../repositories/EvergreenPythonRepository';
+import type { CourseDue, CourseLead } from '../repositories/EvergreenPythonRepository';
+import { nameText, OFFER_END } from './MontaniumCopy';
+import { COURSE_FINAL_SUMMARY, COURSE_LESSONS, COURSE_QUESTIONS, COURSE_WELCOME } from './EvergreenPythonCopy';
+import type { CourseLesson } from './EvergreenPythonCopy';
+import type { LessonReceipt } from './MontaniumFreeLessonCopy';
+import type { PublicChannelGate } from './PublicChannelGate';
+
+type Access = 'inside' | 'outside' | 'unknown';
+
+export interface CourseMedia {
+  chatId: string;
+  ids: readonly [number, number, number, number?];
+}
+
+interface CourseHooks {
+  access(uid: number): Promise<Access>;
+  stop(uid: number, reason: 'access' | 'unreachable'): Promise<void>;
+  finish(lead: CourseLead): Promise<void>;
+  report(receipt: LessonReceipt): Promise<boolean>;
+}
+
+function button(lead: CourseLead, text: string, action: string): TelegramBot.InlineKeyboardButton {
+  return { text, callback_data: `e:${lead.enrollment}:${action}` };
+}
+
+function watch(lead: CourseLead, lesson: CourseLesson) {
+  return button(lead, `Смотреть урок ${lesson}`, `eg_watch${lesson}`);
+}
+
+export class EvergreenPython {
+  private readonly repo = new EvergreenPythonRepository();
+
+  constructor(
+    private readonly bot: TelegramBot,
+    private readonly gate: PublicChannelGate,
+    private readonly media: CourseMedia,
+    private readonly hooks: CourseHooks,
+    private readonly now = Date.now,
+  ) {}
+
+  async start(lead: CourseLead) {
+    if (await this.hooks.access(lead.uid) === 'inside') {
+      await this.openForMember(lead);
+      return;
+    }
+    if (await this.sendResume(lead)) return;
+    await this.bot.sendMessage(lead.uid, nameText(COURSE_WELCOME, lead.name), {
+      reply_markup: { inline_keyboard: [[button(lead, 'Начать мини-курс', 'eg_begin')]] },
+    });
+  }
+
+  private async openForMember(lead: CourseLead, showKeyboard = true) {
+    await this.hooks.stop(lead.uid, 'access');
+    await this.repo.open(lead, new Date(this.now()), true);
+    if (showKeyboard) {
+      await this.bot.sendMessage(lead.uid, 'У тебя уже есть доступ к Montanium. Открывай любой урок.', {
+        reply_markup: { inline_keyboard: ([1, 2, 3] as const).map(lesson => [watch(lead, lesson)]) },
+      });
+    }
+  }
+
+  private async sendResume(lead: CourseLead) {
+    const run = await this.repo.current(lead);
+    if (!run) return false;
+    const keyboard = [[watch(lead, run.opened)]];
+    if (run.opened === 3 && await this.hooks.access(lead.uid) === 'outside') {
+      keyboard.push([button(lead, 'Вступить в Montanium', 'join')]);
+    }
+    await this.bot.sendMessage(lead.uid, 'Мини-курс уже открыт. Продолжай с последнего урока.', {
+      reply_markup: { inline_keyboard: keyboard },
+    });
+    return true;
+  }
+
+  async continue(lead: CourseLead, experience: string | null | undefined, messageId: number, verifying: boolean) {
+    if (await this.hooks.access(lead.uid) === 'inside') {
+      await this.openForMember(lead);
+      return;
+    }
+    if (await this.sendResume(lead)) return;
+    const question = !lead.segment ? 'segment' : !experience ? 'experience' : null;
+    if (question) {
+      const step = COURSE_QUESTIONS[question];
+      await this.edit(lead, messageId, step.text, step.options.map(([value, label]) => [
+        button(lead, label, `eg_${question}.${value}`),
+      ]));
+      return;
+    }
+    if (!verifying) await this.edit(lead, messageId, 'Ответы записаны.', []);
+    const retry = button(lead, '', 'eg_verify').callback_data!;
+    if (!(await this.gate.allow(lead.uid, retry, 'урок 1'))) return;
+    if (await this.repo.open(lead, new Date(this.now()))) await this.announce(lead, 1, false);
+    if (verifying) await this.edit(lead, messageId, 'Первый урок открыт.', []);
+  }
+
+  private async edit(lead: CourseLead, messageId: number, text: string, keyboard: TelegramBot.InlineKeyboardButton[][]) {
+    try {
+      await this.bot.editMessageText(text, {
+        chat_id: lead.uid, message_id: messageId, reply_markup: { inline_keyboard: keyboard },
+      });
+    } catch (error) {
+      const description = (error as { response?: { body?: { description?: string } } }).response?.body?.description;
+      if (!description?.includes('message is not modified')) throw error;
+    }
+  }
+
+  private async announce(lead: CourseLead, lesson: CourseLesson, reminder: boolean) {
+    const copy = COURSE_LESSONS[lesson];
+    await this.bot.sendMessage(lead.uid, reminder ? copy.reminder : copy.announcement, {
+      reply_markup: { inline_keyboard: [[watch(lead, lesson)]] },
+    });
+  }
+
+  async video(lead: CourseLead, lesson: CourseLesson) {
+    const access = await this.hooks.access(lead.uid);
+    if (access === 'inside') await this.openForMember(lead, false);
+    const claimed = await this.repo.claimVideo(lead, lesson, new Date(this.now()));
+    if (claimed.kind === 'unavailable') return;
+    if (claimed.kind === 'already') {
+      await this.bot.sendMessage(lead.uid, 'Этот урок уже запрошен. Проверь сообщения выше.');
+      return;
+    }
+    const source = lesson === 3 && this.now() >= OFFER_END ? this.media.ids[3] : this.media.ids[lesson - 1];
+    const options = access === 'outside' && lesson === 3
+      ? { reply_markup: { inline_keyboard: [[button(lead, 'Вступить в Montanium', 'join')]] } } : {};
+    try {
+      const sent = source
+        ? await this.bot.copyMessage(lead.uid, this.media.chatId, source, {
+          caption: `Урок ${lesson} из 3`, protect_content: true, ...options,
+        })
+        : await this.bot.sendMessage(lead.uid, COURSE_FINAL_SUMMARY, options);
+      await this.repo.delivered(lead, lesson, claimed.version, sent.message_id, new Date(this.now()), Boolean(source));
+    } catch (error) {
+      const code = (error as { response?: { body?: { error_code?: number } } }).response?.body?.error_code;
+      if (code && code >= 400 && code < 500) await this.repo.allowRetry(lead, lesson);
+      if (code === 403) await this.pause(lead.uid, 'unreachable');
+      log.warn('Evergreen Python video delivery not confirmed', { lesson, code: code ?? null });
+    }
+  }
+
+  async pause(uid: number, reason?: 'unreachable') {
+    if (reason) await this.hooks.stop(uid, reason);
+    await this.repo.pause(uid);
+  }
+
+  async report() {
+    for (const receipt of await this.repo.pendingReports()) {
+      if (!(await this.hooks.report(receipt))) break;
+      await this.repo.markReported(receipt);
+    }
+  }
+
+  async tick(active: () => boolean) {
+    for (const job of await this.repo.due(new Date(this.now()))) {
+      if (!active()) break;
+      try {
+        await this.deliver(job);
+      } catch (error) {
+        const code = (error as { response?: { body?: { error_code?: number } } }).response?.body?.error_code;
+        if (code === 403) await this.pause(job.uid, 'unreachable');
+        log.warn('Evergreen Python timer delivery not confirmed', { action: job.action, code: code ?? null });
+      }
+    }
+  }
+
+  private async deliver(job: CourseDue) {
+    const access = await this.hooks.access(job.uid);
+    if (access === 'inside') {
+      await this.openForMember(job, false);
+      return;
+    }
+    if (access === 'unknown') {
+      await this.repo.defer(job, new Date(this.now() + 10 * 60_000));
+      return;
+    }
+    if (!(await this.repo.advance(job, new Date(this.now())))) return;
+    if (job.action === 'finish') {
+      await this.hooks.finish(job);
+      return;
+    }
+    const number = job.action === 'announce' ? job.opened + 1 as CourseLesson : job.opened;
+    await this.announce(job, number, job.action === 'reminder');
+  }
+}
