@@ -95,7 +95,9 @@ export function lessonWelcome(source: LessonEntrySource, name: string | null): s
 }
 
 export function lessonPrices(now: number): string {
-  if (now < OFFER_END) return '3 месяца: 2290р\nНавсегда: 4900р до 31 декабря. С 1 января навсегда будет стоить 9900р.';
+  if (now < OFFER_END) {
+    return 'До 31 декабря:\n3 месяца: 2290р (с 1 января 2990р)\nНавсегда: 4900р (с 1 января 9900р)';
+  }
   if (now < JANUARY_START) return 'С 1 января навсегда будет стоить 9900р.';
   return '3 месяца: 2990р\nНавсегда: 9900р\nОтдельный модуль: 2500р.';
 }

@@ -32,7 +32,9 @@ export function endsAt(touch: Touch, evergreen = false): number {
 }
 
 export function nameText(text: string, name: string | null): string {
-  if (name?.trim()) return text.replaceAll('{{name}}', name.trim());
+  const clean = name?.trim() ?? '';
+  // Telegram names like ".", "/" or a lone emoji are not a way to address a person.
+  if ((clean.match(/\p{L}/gu)?.length ?? 0) >= 2) return text.replaceAll('{{name}}', clean);
   return text
     .replace(/,[ \t]*\{\{name\}\}(?=[,!.?:\n]|$)/g, '')
     .replace(/\{\{name\}\}(?:,[ \t]*|[ \t]*)/g, '');
