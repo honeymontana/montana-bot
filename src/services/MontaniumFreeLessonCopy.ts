@@ -4,8 +4,9 @@ export const LESSON_ENTRY_SOURCES = [
   'free_lesson', 'stream_live_emig', 'yt_python_base', 'from_qa_under18', 'eg_python',
 ] as const;
 export type LessonEntrySource = (typeof LESSON_ENTRY_SOURCES)[number];
-export type LessonSource = LessonEntrySource | 'pdf_drip' | 'existing_broadcast';
-export type LessonFollowup = 'none' | 'ping' | 'series';
+export type EvergreenSource = 'eg_python' | `eg_python_${string}`;
+export type LessonSource = LessonEntrySource | EvergreenSource | 'pdf_drip' | 'existing_broadcast';
+export type LessonFollowup = 'none' | 'ping' | 'series' | 'eg_ping';
 
 export interface LessonMedia {
   chatId: string;
@@ -17,6 +18,7 @@ export interface LessonReceipt {
   telegram_message_id: number;
   source_funnel: LessonSource;
   enrollment_id: string | null;
+  lesson_number?: 1 | 2 | 3;
 }
 
 export function lessonSource(text: string | undefined): LessonEntrySource | null {

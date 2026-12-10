@@ -55,7 +55,7 @@ export class PublicChannelGate {
     return this.check;
   }
 
-  async allow(uid: number, retry: string, item: 'PDF' | 'первый урок' | 'урок'): Promise<boolean> {
+  async allow(uid: number, retry: string, item: 'PDF' | 'первый урок' | 'урок' | 'урок 1' | 'PDF мини-курса'): Promise<boolean> {
     let status: Membership = 'unknown';
     if (await this.admin()) {
       try {
@@ -65,11 +65,13 @@ export class PublicChannelGate {
       }
     }
     if (status === 'inside') return true;
-    const modern = item === 'урок';
+    const modern = item === 'урок' || item === 'урок 1' || item === 'PDF мини-курса';
+    const button = item === 'PDF мини-курса' ? 'Я подписался, открыть PDF'
+      : modern ? `Я подписался, открыть ${item}` : 'Я подписался, проверить';
     const text =
       status === 'outside'
         ? modern
-          ? 'Последний клик: подпишись на мой основной канал про IT и жми «Я подписался, открыть урок».'
+          ? `Последний клик: подпишись на мой основной канал про IT и жми «${button}».`
           : `чтобы забрать ${item}, подпишись на канал и нажми «Я подписался, проверить» 👇`
         : modern
           ? 'Пока не получилось проверить подписку. Попробуй ещё раз через минуту.'
@@ -78,7 +80,7 @@ export class PublicChannelGate {
       reply_markup: {
         inline_keyboard: [
           [{ text: 'Подписаться на канал', url: this.url }],
-          [{ text: modern ? 'Я подписался, открыть урок' : 'Я подписался, проверить', callback_data: retry }],
+          [{ text: button, callback_data: retry }],
         ],
       },
     });
