@@ -252,6 +252,10 @@ it('recognizes only its valid CRM acknowledgment and uses a Telegram callback', 
   });
   expect(nameText('йоу, {{name}}! пример', null)).toBe('йоу! пример');
   expect(nameText('пример, {{name}}\n\nтекст', null)).toBe('пример\n\nтекст');
+  for (const junk of ['.', '/', '1', '🔥', '\u200b', 'Я']) {
+    expect(nameText('йоу, {{name}}! пример', junk)).toBe('йоу! пример');
+  }
+  expect(nameText('йоу, {{name}}!', ' Аня ')).toBe('йоу, Аня!');
   expect(priceText('4 990 ₽, 9 900 ₽, 14\u202f900 ₽, 900 ₽')).toBe('4900р, 9900р, 14900р, 900р');
 });
 
