@@ -57,6 +57,21 @@ function bridge(http?: AxiosInstance): CrmBridge {
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
+it('reads QA status with the Helper secret and defers on errors or invalid replies', async () => {
+  const { http, post } = httpReturning();
+  post.mockResolvedValueOnce({ status: 200, data: { eligible: true, qa: 'active' } });
+  post.mockResolvedValueOnce({ status: 403, data: { eligible: true, qa: 'none' } });
+  post.mockResolvedValueOnce({ status: 200, data: { eligible: true, qa: 'unexpected' } });
+  const crm = bridge(http);
+  expect(await crm.workQaStatus(42)).toEqual({ eligible: true, qa: 'active' });
+  expect(post).toHaveBeenCalledWith(URL + '/montanium-qa-status', { telegram_id: 42 }, expect.objectContaining({
+    headers: { 'X-Telegram-Bot-Api-Secret-Token': 's3cret' },
+    maxRedirects: 0,
+  }));
+  expect(await crm.workQaStatus(42)).toBeNull();
+  expect(await crm.workQaStatus(42)).toBeNull();
+});
+
 describe('CrmBridge.matches', () => {
   const crm = bridge(httpReturning().http);
 

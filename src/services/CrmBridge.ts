@@ -2,6 +2,7 @@ import axios, { AxiosInstance } from 'axios';
 import TelegramBot from 'node-telegram-bot-api';
 import { log } from '../utils/logger';
 import type { LessonReceipt } from './MontaniumFreeLessonCopy';
+import type { WorkQaStatus } from './WorkQaCampaign';
 
 /**
  * Forwards CRM funnel updates to GigaCRM.
@@ -114,6 +115,24 @@ export class CrmBridge {
       return response.status >= 200 && response.status < 300 && response.data?.ok === true;
     } catch {
       return false;
+    }
+  }
+
+  async workQaStatus(uid: number): Promise<WorkQaStatus | null> {
+    const url = new URL(this.options.url);
+    url.pathname = url.pathname.replace(/\/$/, '') + '/montanium-qa-status';
+    try {
+      const { status, data } = await this.http.post<WorkQaStatus>(url.toString(), { telegram_id: uid }, {
+        headers: { 'X-Telegram-Bot-Api-Secret-Token': this.options.secret },
+        timeout: this.options.timeoutMs ?? 5000,
+        maxRedirects: 0,
+        validateStatus: () => true,
+      });
+      if (status !== 200 || typeof data?.eligible !== 'boolean'
+          || !['none', 'active', 'finished'].includes(data.qa)) return null;
+      return data;
+    } catch {
+      return null;
     }
   }
 

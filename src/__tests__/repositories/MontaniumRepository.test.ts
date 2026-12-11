@@ -10,8 +10,8 @@ withPostgres('Montanium delivery in PostgreSQL', () => {
   const lead: Lead = { uid: 900000001, enrollment: null, segment: 'work', name: null };
   const start = Date.parse('2026-12-10T12:00:00+03:00');
   const at = (offset: number) => new Date(start + offset);
-  const due = async (after: number) =>
-    (await repo.due(at(after))).filter((job) => job.uid === lead.uid);
+  const due = async (after: number, sender = repo) =>
+    (await sender.due(at(after))).filter((job) => job.uid === lead.uid);
 
   beforeAll(() => {
     if (process.env.NODE_ENV !== 'test' || !process.env.DB_NAME?.endsWith('_test')) {
@@ -37,7 +37,7 @@ withPostgres('Montanium delivery in PostgreSQL', () => {
       shared.anchor(lead, 'pdf', at(0)),
       shared.lessonDelivered(video, 'tg:250', 'series', at(0), 999),
     ]);
-    const scheduled = (await shared.due(at(8 * DAY))).filter(job => job.uid === lead.uid);
+    const scheduled = await due(8 * DAY, shared);
     expect(scheduled.map(job => job.touch)).toEqual(
       scheduled[0]?.touch === 'FL0' ? ['FL0', 'FL1', 'FL2', 'FL3'] : ['D1', 'D2', 'D3', 'D4']
     );
@@ -50,36 +50,36 @@ withPostgres('Montanium delivery in PostgreSQL', () => {
   it('sets the 15 minute existing-lead ping only after the video and skips it after join', async () => {
     const shared = new MontaniumRepository(true);
     await shared.claimLesson(lead, 'tg:251', 'pdf_drip', at(0));
-    expect(await shared.due(at(DAY))).toEqual([]);
+    expect(await due(DAY, shared)).toEqual([]);
     await shared.lessonDelivered(lead, 'tg:251', 'ping', at(0), 991);
-    expect(await shared.due(at(LESSON_PING_DELAY - 1))).toEqual([]);
+    expect(await due(LESSON_PING_DELAY - 1, shared)).toEqual([]);
     await shared.anchor(lead, 'join', at(3 * 60_000));
-    const [ping] = await shared.due(at(LESSON_PING_DELAY));
+    const [ping] = await due(LESSON_PING_DELAY, shared);
     expect(ping.touch).toBe('L15');
     expect(await shared.reserve(ping, at(LESSON_PING_DELAY))).toBe(false);
-    expect((await shared.due(at(7 * DAY))).map(job => job.touch)).toEqual(['J1', 'J2']);
+    expect((await due(7 * DAY, shared)).map(job => job.touch)).toEqual(['J1', 'J2']);
   });
 
   it('excludes a late viewer from the queued broadcast and does not enqueue it twice', async () => {
     const shared = new MontaniumRepository(true);
     expect(await shared.queueLessonBroadcast([lead], at(0))).toBe(1);
     expect(await shared.queueLessonBroadcast([lead], at(0))).toBe(0);
-    const [broadcast] = await shared.due(at(0));
+    const [broadcast] = await due(0, shared);
     expect(broadcast.touch).toBe('BFL');
     await shared.claimLesson(lead, 'tg:252', 'existing_broadcast', at(0));
     await shared.lessonDelivered(lead, 'tg:252', 'none', at(0), 992);
     expect(await shared.reserve(broadcast, at(0))).toBe(false);
-    expect(await shared.due(at(0))).toEqual([]);
+    expect(await due(0, shared)).toEqual([]);
   });
 
   it('keeps the evergreen free lesson cadence across the December cutoff', async () => {
     const shared = new MontaniumRepository(true);
     const before = new Date(OFFER_END - 60_000);
-    const after = new Date(OFFER_END + DAY);
+    const after = OFFER_END + DAY;
     await shared.claimLesson(lead, 'tg:253', 'free_lesson', before);
     await shared.lessonDelivered(lead, 'tg:253', 'series', before, 993);
-    await shared.expire(after);
-    expect((await shared.due(after)).map(job => job.touch)).toEqual(['FL0', 'FL1']);
+    await shared.expire(new Date(after));
+    expect((await due(after - start, shared)).map(job => job.touch)).toEqual(['FL0', 'FL1']);
   });
 
   afterAll(closeDatabase);

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import TelegramBot from 'node-telegram-bot-api';
 import { log } from '../utils/logger';
-import { Due, Lead, MontaniumRepository } from '../repositories/MontaniumRepository';
+import { DAY, Due, Lead, MontaniumRepository } from '../repositories/MontaniumRepository';
 import type { CourseLead } from '../repositories/EvergreenPythonRepository';
 import { TributeApi } from './TributeApi';
 import { TributeRecord, tributeSubscriptionId } from './OldOffer';
@@ -22,6 +22,7 @@ import {
 import { PublicChannelGate, membershipStatus } from './PublicChannelGate';
 import { StreamMaterials } from './StreamMaterials';
 import type { BridgeActions } from './CrmBridge';
+import { WorkQaCampaign, type WorkQaStatus } from './WorkQaCampaign';
 import { EvergreenPython } from './EvergreenPython';
 import type { CourseMedia } from './EvergreenPython';
 import {
@@ -55,6 +56,7 @@ const callbackType =
   /^(materials|join|free_lesson_1|verify_materials|verify_direct|verify_lesson_1|broadcast_join\.(?:b1|b2))$/;
 const freeCallbackType =
   /^(free_lesson|free_lesson_verify|give_pdf_bonus|send_free_lesson_existing|fl_segment\.(?:school|uni|work)|fl_experience\.(?:zero|tried|projects))$/;
+const surveyCallback = /^sa\.\d+\.\d+$/;
 const guardRetry = 10 * 60_000;
 
 interface Acknowledgement {
@@ -139,6 +141,7 @@ export class MontaniumCampaign implements BridgeActions {
   private readonly deliveryPaused: boolean;
   private readonly freeLesson?: FreeLessonOptions;
   private readonly course?: EvergreenPython;
+  private readonly workQa?: WorkQaCampaign;
   private lessonFileId: string | null = null;
   private readonly sendingLesson = new Set<number>();
   private interval: NodeJS.Timeout | null = null;
@@ -159,14 +162,22 @@ export class MontaniumCampaign implements BridgeActions {
       deliveryPaused: boolean;
       freeLesson?: FreeLessonOptions;
       courseMedia?: CourseMedia;
+      workQaStatus?: (uid: number) => Promise<WorkQaStatus | null>;
     },
     private readonly now = Date.now
   ) {
     this.channel = options.channel;
     this.deliveryPaused = options.deliveryPaused;
     this.freeLesson = options.freeLesson;
-    this.repo = new MontaniumRepository(Boolean(this.freeLesson), Boolean(options.courseMedia));
+    this.repo = new MontaniumRepository(Boolean(this.freeLesson), Boolean(options.courseMedia),
+      Boolean(options.workQaStatus));
     this.excluded = new Set(options.admins);
+    if (options.workQaStatus) {
+      this.workQa = new WorkQaCampaign({
+        bot, status: options.workQaStatus, access: uid => this.access(uid),
+        stop: (uid, reason) => this.repo.stop(uid, reason), excluded: this.excluded, now,
+      });
+    }
     this.gate = new PublicChannelGate(bot, options.publicChannel, now);
     if (options.courseMedia) {
       if (!options.freeLesson) throw new Error('The Montanium mini-course needs the shared Python sample');
@@ -265,7 +276,8 @@ export class MontaniumCampaign implements BridgeActions {
 
   private ownsCallback(action: string) {
     return callbackType.test(action) || Boolean(this.freeLesson && freeCallbackType.test(action))
-      || Boolean(this.course && courseCallback.test(action));
+      || Boolean(this.course && courseCallback.test(action))
+      || Boolean(this.workQa && surveyCallback.test(action));
   }
 
   async handle(update: TelegramBot.Update, reply: unknown) {
@@ -311,6 +323,13 @@ export class MontaniumCampaign implements BridgeActions {
     }
     const [prefix, enrollment, action] = (input.data ?? '').split(':');
     if (prefix !== 'e' || !this.ownsCallback(action ?? '')) return;
+    if (this.workQa && surveyCallback.test(action)) {
+      const selection = bridgeAcknowledgement(reply, 'qa_work', enrollment);
+      if (selection?.segment === 'work' && !this.excluded.has(input.uid)) {
+        await this.workQa.enqueue(input.uid, enrollment, new Date(this.now() + DAY));
+      }
+      return;
+    }
     const result = bridgeAcknowledgement(reply, action, enrollment);
     if (!result) return;
     const entrySource = lessonSource('/start ' + (result.source_funnel ?? ''));
@@ -437,6 +456,7 @@ export class MontaniumCampaign implements BridgeActions {
       },
       offer: async () => {
         if (this.now() >= OFFER_END && !this.freeLesson) return null;
+        if (await this.workQa?.held(lead.uid)) return null;
         const access = await this.access(lead.uid);
         if (access === 'inside') await this.repo.stop(lead.uid, 'access');
         if (access !== 'outside' || (this.now() >= OFFER_END && !this.freeLesson)) return null;
@@ -677,6 +697,7 @@ export class MontaniumCampaign implements BridgeActions {
     const now = new Date(this.now());
     await this.repo.recover(now);
     await this.repo.expire(now);
+    await this.workQa?.tick(() => this.interval !== null);
     if (!this.freeLesson && now.getTime() >= OFFER_END) return;
     for (const job of await this.repo.due(now)) {
       if (!this.interval) break;
@@ -685,6 +706,7 @@ export class MontaniumCampaign implements BridgeActions {
   }
 
   private async canSendOffer(uid: number) {
+    if (await this.workQa?.held(uid)) return false;
     const access = await this.access(uid);
     if (access === 'inside') await this.repo.stop(uid, 'access');
     return access === 'outside' && await this.repo.canContinue(uid);
