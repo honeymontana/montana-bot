@@ -3,6 +3,7 @@ import { pool, withTransaction } from '../database/connection';
 import type { Segment, Touch } from '../services/MontaniumCopy';
 import { endsAt, evergreenTouch, OFFER_END } from '../services/MontaniumCopy';
 import type { LessonFollowup, LessonReceipt, LessonSource } from '../services/MontaniumFreeLessonCopy';
+import { cancelWorkQa } from './WorkQaRepository';
 
 export const HOUR = 60 * 60 * 1000;
 export const DAY = 24 * HOUR;
@@ -86,7 +87,11 @@ async function hasSeries(db: PoolClient, uid: number, touches: readonly Touch[])
 }
 
 export class MontaniumRepository {
-  constructor(private readonly evergreen = false, private readonly course = false) {}
+  constructor(
+    private readonly evergreen = false,
+    private readonly course = false,
+    private readonly workQa = false
+  ) {}
 
   async anchor(lead: Lead, event: keyof typeof anchors, at: Date) {
     const { column, schedule } = anchors[event];
@@ -299,6 +304,7 @@ export class MontaniumRepository {
            WHERE telegram_id=$1 AND status IN ('pending','eg_pending')`,
           [uid]
         );
+        if (this.workQa) await cancelWorkQa(db, uid, new Date(), 'opted_out');
       } else {
         await db.query('UPDATE montanium_v10_people SET opted_out_at=NULL WHERE telegram_id=$1', [
           uid,
@@ -319,6 +325,7 @@ export class MontaniumRepository {
         WHERE telegram_id=$1 AND status IN ('pending','eg_pending')`,
         [uid, reason]
       );
+      if (this.workQa) await cancelWorkQa(db, uid, new Date(), reason);
     });
   }
 
@@ -349,6 +356,9 @@ export class MontaniumRepository {
       WHERE (d.status='pending' OR $3::boolean AND d.status='eg_pending')
       AND d.due_at<=$1 AND p.opted_out_at IS NULL AND p.stopped_at IS NULL
       AND ($2::boolean OR d.touch NOT IN ('FL0','FL1','FL2','FL3','L15','BFL'))
+      ${this.workQa ? `AND NOT EXISTS (
+        SELECT 1 FROM montanium_work_qa q WHERE q.telegram_id=p.telegram_id AND q.finished_at IS NULL
+      )` : ''}
       ORDER BY CASE WHEN d.touch LIKE 'J%' THEN 0 WHEN d.touch LIKE 'B%' THEN 1 ELSE 2 END,d.due_at,d.telegram_id LIMIT 60`,
       [at, this.evergreen, this.course]
     );
@@ -374,6 +384,9 @@ export class MontaniumRepository {
       if (!person || person.stopped_at || person.opted_out_at
           || now.getTime() >= endsAt(job.touch, this.evergreen))
         return false;
+      if (this.workQa && (await db.query(
+        'SELECT 1 FROM montanium_work_qa WHERE telegram_id=$1 AND finished_at IS NULL', [job.uid]
+      )).rowCount) return false;
       const joined = person.last_join_click_at ?? person.join_at;
       const lessonSent = person.free_lesson_sent_at;
       const courseJob = evergreenTouch(job.touch);
