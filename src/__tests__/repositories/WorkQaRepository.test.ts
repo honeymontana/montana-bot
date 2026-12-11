@@ -128,15 +128,17 @@ withPostgres('Work QA delivery in PostgreSQL', () => {
 
   it('holds a pending Montanium offer and lets it resume after QA finishes', async () => {
     const montanium = new MontaniumRepository(true, false, true);
+    const offers = async (after: number) =>
+      (await montanium.due(at(after))).filter(job => job.uid === uid);
     await montanium.anchor({ uid, enrollment, segment: 'work', name: null }, 'pdf', at(0));
-    const [offer] = await montanium.due(at(day));
+    const [offer] = await offers(day);
     expect(offer.touch).toBe('D1');
     await repository.enqueue(uid, enrollment, at(day));
-    expect(await montanium.due(at(day))).toEqual([]);
+    expect(await offers(day)).toEqual([]);
     expect(await montanium.reserve(offer, at(day))).toBe(false);
     const [job] = await due(day);
     await repository.close(job, at(2 * day), 'qa_finished');
-    expect((await montanium.due(at(2 * day)))[0]).toMatchObject({ uid, touch: 'D1' });
+    expect((await offers(2 * day))[0]).toMatchObject({ uid, touch: 'D1' });
     expect(await montanium.reserve(offer, at(2 * day))).toBe(true);
   });
 

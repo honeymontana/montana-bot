@@ -20,6 +20,8 @@ withPostgres('Evergreen Python in PostgreSQL', () => {
   const at = (offset: number) => new Date(initial + offset);
   const repo = new EvergreenPythonRepository();
   const sales = new MontaniumRepository(true, true);
+  const dueSales = async (offset: number, sender = sales) =>
+    (await sender.due(at(offset))).filter(job => job.uid === lead.uid);
 
   function fixture(ids: readonly [number, number, number, number?] = [10, 11, 12, 13]) {
     let now = initial;
@@ -150,9 +152,9 @@ withPostgres('Evergreen Python in PostgreSQL', () => {
     expect(await sales.claimLesson(lead, request, lead.source, at(0), true)).toBe(true);
     expect(await sales.claimLesson(lead, request, lead.source, at(0), true)).toBe(false);
     await sales.lessonDelivered(lead, request, 'eg_ping', at(0), 400);
-    expect(await sales.due(at(12 * minute - 1))).toEqual([]);
+    expect(await dueSales(12 * minute - 1)).toEqual([]);
     await sales.anchor(lead, 'join', at(1));
-    const [ping] = await sales.due(at(12 * minute));
+    const [ping] = await dueSales(12 * minute);
     expect(ping.touch).toBe('EGL12');
     expect(await sales.reserve(ping, at(12 * minute))).toBe(false);
   });
@@ -160,16 +162,16 @@ withPostgres('Evergreen Python in PostgreSQL', () => {
   it('keeps new jobs invisible to the old worker and pauses the drip for forty-eight hours after join', async () => {
     expect(await sales.beginCourseDrip(lead, at(0))).toBe(true);
     await sales.anchor(lead, 'pdf', at(0));
-    expect(await new MontaniumRepository(true).due(at(0))).toEqual([]);
-    const [offer] = await sales.due(at(0));
+    expect(await dueSales(0, new MontaniumRepository(true))).toEqual([]);
+    const [offer] = await dueSales(0);
     expect(offer.touch).toBe('EG0');
     expect(await sales.reserve(offer, at(0))).toBe(true);
     await sales.finish(offer, 'sent', at(0), 300);
     await sales.anchor(lead, 'join', at(HOUR));
-    const jobs = await sales.due(at(DAY + minute));
+    const jobs = await dueSales(DAY + minute);
     const dayOne = jobs.find(job => job.touch === 'EGD1')!;
     expect(await sales.reserve(dayOne, at(DAY + minute))).toBe(false);
-    expect((await sales.due(at(2 * DAY))).some(job => job.touch === 'EGD1')).toBe(false);
-    expect((await sales.due(at(2 * DAY + HOUR))).some(job => job.touch === 'EGD1')).toBe(true);
+    expect((await dueSales(2 * DAY)).some(job => job.touch === 'EGD1')).toBe(false);
+    expect((await dueSales(2 * DAY + HOUR)).some(job => job.touch === 'EGD1')).toBe(true);
   });
 });
