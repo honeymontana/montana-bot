@@ -997,8 +997,8 @@ export class MontanaBot {
       return;
     }
 
-    await this.bot.sendMessage(chatId, '🔍 Проверяю пользователей...');
-    const usersToRemove = await this.membershipService.syncMemberships();
+    await this.bot.sendMessage(chatId, '🔍 Проверяю пользователей (без удаления)...');
+    const usersToRemove = await this.membershipService.syncMemberships(true);
 
     if (usersToRemove.length === 0) {
       await this.bot.sendMessage(
@@ -1008,28 +1008,40 @@ export class MontanaBot {
       return;
     }
 
-    const message = this.formatRemovalList(usersToRemove);
+    const message = this.formatRemovalList(usersToRemove, true);
     await this.bot.sendMessage(chatId, message, { parse_mode: 'HTML' });
   }
 
-  private formatRemovalList(users: UserToRemove[]): string {
-    const testModeWarning = config.telegram.testMode
-      ? '⚠️ <b>ТЕСТОВЫЙ РЕЖИМ - пользователи НЕ будут удалены!</b>\n\n'
+  private escapeHtml(value: string): string {
+    return value
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  private formatRemovalList(
+    users: UserToRemove[],
+    dryRun: boolean = config.telegram.testMode
+  ): string {
+    const testModeWarning = dryRun
+      ? '⚠️ <b>РЕЖИМ ПРОВЕРКИ — пользователи НЕ были удалены!</b>\n\n'
       : '⚠️ <b>Следующие пользователи будут удалены:</b>\n\n';
 
     let message = testModeWarning;
     message += `📊 Всего пользователей к удалению: <b>${users.length}</b>\n\n`;
 
     users.forEach((user, index) => {
-      const userName = user.username
+      const rawUserName = user.username
         ? `@${user.username}`
         : `${user.firstName || ''} ${user.lastName || ''}`.trim() || 'Без имени';
+      const userName = this.escapeHtml(rawUserName);
 
       message += `${index + 1}. <b>${userName}</b> (ID: <code>${user.userId}</code>)\n`;
       message += `   Будет удален из групп:\n`;
 
       user.groups.forEach((group) => {
-        message += `   • ${group.groupTitle}\n`;
+        message += `   • ${this.escapeHtml(group.groupTitle || '')}\n`;
       });
 
       message += '\n';
@@ -1037,6 +1049,8 @@ export class MontanaBot {
 
     if (config.telegram.testMode) {
       message += '\n💡 Для реального удаления установите TEST_MODE=false в .env';
+    } else if (dryRun) {
+      message += '\n💡 Для выполнения синхронизации и удаления используйте /sync';
     }
 
     return message;
@@ -1365,194 +1379,8 @@ export class MontanaBot {
     return true;
   }
 
-  private async handleLinkDiscord(msg: TelegramBot.Message): Promise<void> {
-    const chatId = msg.chat.id;
-    const userId = msg.from?.id;
-
-    if (!userId) return;
-
-    if (!config.discord.enabled) {
-      await this.bot.sendMessage(chatId, '❌ Discord интеграция отключена.');
-      return;
-    }
-
-    // OAuth removed - use /discord command instead
-    await this.bot.sendMessage(
-      chatId,
-      '⚠️ Эта команда устарела. Используйте /discord чтобы привязать аккаунт.'
-    );
-  }
-
-  private async handleUnlinkDiscord(msg: TelegramBot.Message): Promise<void> {
-    const chatId = msg.chat.id;
-    const userId = msg.from?.id;
-
-    if (!userId) return;
-
-    if (!config.discord.enabled) {
-      await this.bot.sendMessage(chatId, '❌ Discord интеграция отключена.');
-      return;
-    }
-
-    const existingLink = await this.discordRepo.findByTelegramId(userId);
-    if (!existingLink) {
-      await this.bot.sendMessage(chatId, '❌ Ваш Telegram не привязан к Discord аккаунту.');
-      return;
-    }
-
-    // Remove role from Discord if service is ready
-    if (this.discordService && this.discordService.isReady()) {
-      const roleId = config.discord.memberRoleId;
-      if (roleId) {
-        await this.discordService.removeRole(existingLink.discord_id, roleId);
-      }
-    }
-
-    // Delete link from database
-    await this.discordRepo.deleteByTelegramId(userId);
-
-    await this.bot.sendMessage(
-      chatId,
-      `✅ Discord аккаунт ${existingLink.discord_username} успешно отвязан.\n\n` +
-        `Вы можете привязать другой аккаунт с помощью команды /linkdiscord`
-    );
-
-    log.info('Discord account unlinked', {
-      telegramId: userId,
-      discordId: existingLink.discord_id,
-      discordUsername: existingLink.discord_username,
-    });
-  }
-
-  private async handleSetDiscord(msg: TelegramBot.Message, discordUserId?: string): Promise<void> {
-    const chatId = msg.chat.id;
-    const userId = msg.from?.id;
-
-    if (!userId) return;
-
-    if (!config.discord.enabled) {
-      await this.bot.sendMessage(chatId, '❌ Discord интеграция отключена.');
-      return;
-    }
-
-    // Check if already linked
-    const existingLink = await this.discordRepo.findByTelegramId(userId);
-    if (existingLink) {
-      await this.bot.sendMessage(
-        chatId,
-        `❌ Ваш Telegram уже привязан к Discord аккаунту: ${existingLink.discord_username}\n\n` +
-          `Используйте /unlinkdiscord чтобы сначала отвязать текущий аккаунт.`
-      );
-      return;
-    }
-
-    // Show usage if no ID provided
-    if (!discordUserId) {
-      await this.bot.sendMessage(
-        chatId,
-        `💡 Как найти свой Discord User ID:\n\n` +
-          `1. Откройте Discord\n` +
-          `2. Настройки → Расширенные → Включите "Режим разработчика"\n` +
-          `3. ПКМ на своём имени → "Копировать ID пользователя"\n` +
-          `4. Отправьте: /setdiscord ВАШ_ID\n\n` +
-          `Пример: /setdiscord 123456789012345678\n\n` +
-          `⚠️ Внимание: Этот способ не даёт роль автоматически на Discord сервере.\n` +
-          `Для автоматической выдачи роли используйте /linkdiscord`
-      );
-      return;
-    }
-
-    // Validate Discord User ID format (snowflake - 17-20 digits)
-    const discordId = discordUserId.trim();
-    if (!/^\d{17,20}$/.test(discordId)) {
-      await this.bot.sendMessage(
-        chatId,
-        '❌ Неверный формат Discord User ID.\n\n' +
-          'Discord ID должен содержать 17-20 цифр.\n' +
-          'Пример: 123456789012345678'
-      );
-      return;
-    }
-
-    // Check if this Discord ID is already linked to another Telegram account
-    const existingDiscordLink = await this.discordRepo.findByDiscordId(discordId);
-    if (existingDiscordLink) {
-      await this.bot.sendMessage(
-        chatId,
-        `❌ Этот Discord аккаунт уже привязан к другому Telegram аккаунту.`
-      );
-      return;
-    }
-
-    // Save the link
-    await this.discordRepo.upsert({
-      telegram_id: userId,
-      discord_id: discordId,
-      discord_username: `User#${discordId.slice(-4)}`, // Temporary username
-    });
-
-    await this.bot.sendMessage(
-      chatId,
-      `✅ Discord User ID успешно привязан!\n\n` +
-        `Discord ID: ${discordId}\n\n` +
-        `⚠️ Роль на Discord сервере нужно выдать вручную.\n` +
-        `Для автоматической выдачи роли используйте /linkdiscord`
-    );
-
-    log.info('Discord ID manually linked', {
-      telegramId: userId,
-      discordId: discordId,
-    });
-  }
-
-  private async handleDiscordStatus(msg: TelegramBot.Message): Promise<void> {
-    const chatId = msg.chat.id;
-    const userId = msg.from?.id;
-
-    if (!userId) return;
-
-    if (!config.discord.enabled) {
-      await this.bot.sendMessage(chatId, '❌ Discord интеграция отключена.');
-      return;
-    }
-
-    const link = await this.discordRepo.findByTelegramId(userId);
-
-    if (!link) {
-      await this.bot.sendMessage(
-        chatId,
-        `📊 Discord статус:\n\n` +
-          `❌ Аккаунт не привязан\n\n` +
-          `Используйте /linkdiscord для привязки вашего Discord аккаунта.`
-      );
-      return;
-    }
-
-    const { isInMainGroup } = await this.membershipService.checkMainGroupMembership(userId);
-
-    let statusMessage = `📊 Discord статус:\n\n`;
-    statusMessage += `✅ Привязанный Discord: ${link.discord_username}\n`;
-    statusMessage += `🏷️ Discord ID: ${link.discord_id}\n`;
-    statusMessage += `🎭 Montana членство: ${isInMainGroup ? '✅ Активно' : '❌ Не активно'}\n\n`;
-
-    if (isInMainGroup) {
-      statusMessage += `✨ У вас есть доступ к Montana Discord серверу!`;
-    } else {
-      statusMessage += `⚠️ Для доступа к Montana Discord серверу вступите в основную Telegram группу.`;
-    }
-
-    await this.bot.sendMessage(chatId, statusMessage);
-  }
-
   /**
-   * Новая универсальная команда /discord
-   * - Без параметров: показывает статус
-   * - "отвязать": отвязывает Discord
-   * - username: привязывает/обновляет Discord username (с ограничением раз в месяц)
-   */
-  /**
-   * Handle /discord command
-   * New logic: link by username, permanent invite, role based on Montana subscription
+   * Handle /discord command with mandatory Discord ownership verification
    */
   private async handleDiscord(
     msg: TelegramBot.Message,
@@ -1564,7 +1392,7 @@ export class MontanaBot {
 
     if (!userId) return;
 
-    log.info('🔍 Discord command', { userId, param, chatId });
+    log.info('Discord command', { userId, param, chatId });
 
     if (!config.discord.enabled) {
       await this.bot.sendMessage(chatId, '❌ Discord интеграция отключена.');
@@ -1577,21 +1405,11 @@ export class MontanaBot {
     }
 
     const existingLink = await this.discordRepo.findByTelegramId(userId);
+    const trimmedParam = param?.trim();
+    const lowerParam = trimmedParam?.toLowerCase();
 
-    // Без параметров - показать инструкцию и invite ссылку
-    if (!param) {
-      if (!existingLink) {
-        const inviteUrl = config.discord.inviteUrl || 'https://discord.gg/sjWNCKJJ36';
-
-        await this.bot.sendMessage(
-          chatId,
-          `Подключитесь на сервер Discord:\n${inviteUrl}\n\nЗатем введите команду:\n\`/discord ваш_ник\``,
-          { parse_mode: 'Markdown' }
-        );
-        return;
-      }
-
-      // Показать статус привязки
+    // Без параметров при уже существующей привязке — показать статус
+    if (!trimmedParam && existingLink) {
       const { isInMainGroup } = await this.membershipService.checkMainGroupMembership(userId);
       const hasRole = isInMainGroup;
 
@@ -1617,24 +1435,19 @@ export class MontanaBot {
       return;
     }
 
-    // Отвязать аккаунт
-    if (param.toLowerCase() === 'отвязать' || param.toLowerCase() === 'unlink') {
+    // Отвязать собственный аккаунт
+    if (lowerParam === 'отвязать' || lowerParam === 'unlink') {
       if (!existingLink) {
         await this.bot.sendMessage(chatId, 'У вас нет привязанного Discord аккаунта');
         return;
       }
 
-      // Remove role from Discord
-      if (this.discordService) {
-        await this.discordService.deactivateOldLink(userId);
-      }
-
-      // Delete link from database
+      await this.discordService.deactivateOldLink(userId);
       await this.discordRepo.deleteByTelegramId(userId);
 
       await this.bot.sendMessage(
         chatId,
-        `Discord аккаунт отвязан\n\nВы можете привязать другой аккаунт командой:\n/discord ваш_ник`
+        `Discord аккаунт отвязан\n\nЧтобы привязать другой аккаунт, введите команду:\n/discord`
       );
 
       log.info('Discord account unlinked', {
@@ -1644,18 +1457,7 @@ export class MontanaBot {
       return;
     }
 
-    // Привязать по нику (param = Discord username)
-    const discordUsername = param.trim();
-
-    if (discordUsername.length < 2 || discordUsername.length > 32) {
-      await this.bot.sendMessage(
-        chatId,
-        `Некорректный Discord ник\n\nНик должен быть от 2 до 32 символов`
-      );
-      return;
-    }
-
-    // Проверка: пользователь должен быть в основной группе Montana
+    // Привязка / перепривязка требует активного участия в основной Telegram группе
     const { isInMainGroup } = await this.membershipService.checkMainGroupMembership(userId);
     if (!isInMainGroup) {
       await this.bot.sendMessage(
@@ -1665,64 +1467,53 @@ export class MontanaBot {
       return;
     }
 
-    // Проверка: этот Discord уже привязан к другому Telegram?
-    const existingDiscordLink = await this.discordRepo.findByDiscordUsername(discordUsername);
-    if (existingDiscordLink && existingDiscordLink.telegram_id !== userId) {
-      await this.bot.sendMessage(
-        chatId,
-        `Этот Discord аккаунт уже привязан к другому Telegram\n\nОдин Discord = один Telegram`
-      );
-      return;
+    // Если передан конкретный Discord username (не служебное слово "привязать"/"link")
+    let expectedUsername: string | undefined;
+    if (trimmedParam && lowerParam !== 'привязать' && lowerParam !== 'link') {
+      const cleanUsername = trimmedParam.replace(/^@/, '').trim();
+      if (cleanUsername.length < 2 || cleanUsername.length > 32) {
+        await this.bot.sendMessage(
+          chatId,
+          `Некорректный Discord ник\n\nНик должен быть от 2 до 32 символов`
+        );
+        return;
+      }
+
+      const existingDiscordLink = await this.discordRepo.findByDiscordUsername(cleanUsername);
+      if (existingDiscordLink && Number(existingDiscordLink.telegram_id) !== userId) {
+        await this.bot.sendMessage(
+          chatId,
+          `Этот Discord аккаунт уже привязан к другому Telegram\n\nОдин Discord = один Telegram`
+        );
+        return;
+      }
+      expectedUsername = cleanUsername;
     }
 
-    // Поиск пользователя на Discord сервере
-    const member = await this.discordService.findMemberByUsername(discordUsername);
-
-    if (!member) {
-      await this.bot.sendMessage(
-        chatId,
-        `Пользователь не найден на Discord сервере\n\nУбедитесь что:\n- Вы вступили на сервер\n- Ник написан правильно (без @ и #)\n- Используете Discord username, а не отображаемое имя`
-      );
-      return;
-    }
-
-    // Если у пользователя уже есть привязка - деактивировать старую
-    if (existingLink) {
-      await this.discordService.deactivateOldLink(userId);
-      log.info('Replacing old Discord link', {
-        telegramId: userId,
-        oldDiscordId: existingLink.discord_id,
-        newDiscordId: member.id,
-      });
-    }
-
-    // Сохранить привязку в базу
-    await this.discordRepo.upsert({
-      telegram_id: userId,
-      discord_id: member.id,
-      discord_username: member.user.username,
-      discord_discriminator: member.user.discriminator || '0',
-      discord_avatar: member.user.avatar || undefined,
-      guild_id: config.discord.guildId,
-      last_discord_change: new Date(),
-    });
-
-    // Выдать роль (пользователь уже проверен как член Montana группы)
-    await this.discordService.addRole(member.id, config.discord.memberRoleId);
+    const { code, expiresInMinutes } = this.discordService.issueVerificationCode(
+      userId,
+      chatId,
+      expectedUsername
+    );
+    const inviteUrl = config.discord.inviteUrl || 'https://discord.gg/sjWNCKJJ36';
+    const targetNote = expectedUsername
+      ? `Для аккаунта Discord: \`${expectedUsername}\`\n\n`
+      : '';
 
     await this.bot.sendMessage(
       chatId,
-      `Discord аккаунт успешно привязан\n\n` +
-        `Discord: ${member.user.username}\n\n` +
-        `Роль с доступом автоматически назначена`
+      `🔐 *Подтверждение привязки Discord*\n\n` +
+        targetNote +
+        `1. Подключитесь на сервер Discord:\n${inviteUrl}\n\n` +
+        `2. Подтвердите владение аккаунтом в Discord одним из способов:\n` +
+        `• введите на сервере команду \`/verify code:${code}\`\n` +
+        `• или отправьте код \`${code}\` в личные сообщения Discord-боту Montana\n\n` +
+        `⏳ Код одноразовый и действует ${expiresInMinutes} минут.`,
+      {
+        parse_mode: 'Markdown',
+        disable_web_page_preview: true,
+      }
     );
-
-    log.info('Discord account linked by username', {
-      telegramId: userId,
-      discordId: member.id,
-      discordUsername: member.user.username,
-      roleAdded: true,
-    });
   }
 
   private startDiscordRoleSync(): void {
@@ -2029,12 +1820,7 @@ export class MontanaBot {
         // Привязать Discord
         await this.handleDiscord(query.message as TelegramBot.Message, 'привязать', userId);
       } else if (data === 'discord_relink') {
-        // Перепривязать Discord (сначала отвязать старый)
-        const existingLink = await this.discordRepo.findByTelegramId(userId);
-        if (existingLink && this.discordService) {
-          await this.discordService.deactivateOldLink(userId);
-          await this.discordRepo.deleteByTelegramId(userId);
-        }
+        // Перепривязать Discord: старая привязка заменится автоматически после подтверждения кода
         await this.handleDiscord(query.message as TelegramBot.Message, 'привязать', userId);
       } else if (data === 'discord_unlink') {
         // Отвязать Discord

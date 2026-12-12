@@ -2,7 +2,12 @@
  * API для веб-дашборда управления ботом
  */
 
-import express, { Request, Response } from 'express';
+import crypto from 'crypto';
+import express, { NextFunction, Request, Response } from 'express';
+
+interface RawBodyRequest extends Request {
+  rawBody?: Buffer;
+}
 import { rateLimit } from 'express-rate-limit';
 import helmet from 'helmet';
 import cors from 'cors';
@@ -59,17 +64,29 @@ const strictLimiter = rateLimit({
  * Security: Only accepts API key via header (not query params)
  * Security: No fallback - DASHBOARD_API_KEY must be set in environment
  */
-const authenticate = (req: Request, res: Response, next: Function) => {
-  const apiKey = req.headers['x-api-key'] as string | undefined;
-  const validApiKey = process.env.DASHBOARD_API_KEY;
+const INSECURE_DEFAULT_API_KEY = 'montana-secret-key-2026';
 
-  if (!validApiKey) {
-    log.error('DASHBOARD_API_KEY environment variable is not set');
+function timingSafeStringEqual(a: string, b: string): boolean {
+  const digestA = crypto.createHash('sha256').update(a, 'utf8').digest();
+  const digestB = crypto.createHash('sha256').update(b, 'utf8').digest();
+  return crypto.timingSafeEqual(digestA, digestB) && a.length === b.length;
+}
+
+const authenticate = (req: Request, res: Response, next: NextFunction) => {
+  const rawHeader = req.headers['x-api-key'];
+  const apiKey = typeof rawHeader === 'string' ? rawHeader : undefined;
+  const validApiKey = process.env.DASHBOARD_API_KEY?.trim();
+
+  if (!validApiKey || validApiKey === INSECURE_DEFAULT_API_KEY) {
+    log.error('DASHBOARD_API_KEY environment variable is missing or uses an insecure default');
     return res.status(500).json({ error: 'Server configuration error' });
   }
 
   // Optional: IP whitelisting for production
-  const allowedIPs = process.env.API_ALLOWED_IPS?.split(',') || [];
+  const allowedIPs = (process.env.API_ALLOWED_IPS || '')
+    .split(',')
+    .map((ip) => ip.trim())
+    .filter(Boolean);
   if (process.env.NODE_ENV === 'production' && allowedIPs.length > 0) {
     const clientIP = req.ip || req.socket.remoteAddress || '';
     if (!allowedIPs.includes(clientIP)) {
@@ -78,12 +95,12 @@ const authenticate = (req: Request, res: Response, next: Function) => {
     }
   }
 
-  if (apiKey && apiKey === validApiKey) {
+  if (apiKey && timingSafeStringEqual(apiKey, validApiKey)) {
     return next();
-  } else {
-    log.warn(`Failed authentication attempt from ${req.ip}`);
-    return res.status(401).json({ error: 'Unauthorized' });
   }
+
+  log.warn(`Failed authentication attempt from ${req.ip}`);
+  return res.status(401).json({ error: 'Unauthorized' });
 };
 
 // =============================================================================
@@ -450,58 +467,98 @@ router.post('/bot/sync', strictLimiter, authenticate, async (req: Request, res: 
   }
 });
 
-/**
- * POST /api/import/tribute-export
- * Импортировать данные из экспорта Telegram
- */
-router.post(
-  '/import/tribute-export',
-  strictLimiter,
-  authenticate,
-  async (req: Request, res: Response) => {
-    try {
-      const { file_path } = req.body;
-
-      if (!file_path) {
-        return res.status(400).json({ error: 'file_path is required' });
-      }
-
-      await tributeService.importFromTelegramExport(file_path);
-
-      return res.json({ message: 'Import completed successfully' });
-    } catch (error) {
-      log.error('Error importing data:', error);
-      return res.status(500).json({ error: 'Import failed' });
-    }
-  }
-);
-
 // =============================================================================
 // WEBHOOK для Tribute
 // =============================================================================
 
+const ALLOWED_TRIBUTE_EVENTS = new Set([
+  'subscription.created',
+  'subscription.renewed',
+  'subscription.cancelled',
+]);
+
+function verifyTributeWebhookSignature(rawBody: Buffer | undefined, signatureHeader: string | undefined, secret: string): boolean {
+  if (!rawBody || !signatureHeader) {
+    return false;
+  }
+  const normalizedSig = signatureHeader.trim().replace(/^sha256=/i, '');
+  if (!/^[a-fA-F0-9]{64}$/.test(normalizedSig)) {
+    return false;
+  }
+  const expectedHex = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  return crypto.timingSafeEqual(
+    Buffer.from(normalizedSig, 'hex'),
+    Buffer.from(expectedHex, 'hex')
+  );
+}
+
 /**
  * POST /api/webhooks/tribute
- * Webhook для получения событий от Tribute
+ * Webhook для получения событий от Tribute (HMAC-SHA256 в заголовке trbt-signature)
  */
-router.post('/webhooks/tribute', async (req: Request, res: Response) => {
+router.post('/webhooks/tribute', strictLimiter, async (req: RawBodyRequest, res: Response) => {
   try {
+    const webhookSecret = (
+      process.env.TRIBUTE_WEBHOOK_SECRET ||
+      process.env.TRIBUTE_API_KEY ||
+      ''
+    ).trim();
+
+    if (!webhookSecret) {
+      log.error('Tribute webhook rejected: TRIBUTE_WEBHOOK_SECRET / TRIBUTE_API_KEY is not configured');
+      return res.status(503).json({ error: 'Webhook verification is not configured' });
+    }
+
+    const signatureHeader =
+      typeof req.headers['trbt-signature'] === 'string'
+        ? req.headers['trbt-signature']
+        : undefined;
+
+    if (!verifyTributeWebhookSignature(req.rawBody, signatureHeader, webhookSecret)) {
+      log.warn(`Invalid Tribute webhook signature from ${req.ip}`);
+      return res.status(401).json({ error: 'Invalid webhook signature' });
+    }
+
     const event = req.body;
-    await tributeService.handleWebhookEvent(event);
-    res.json({ success: true });
+    if (
+      !event ||
+      typeof event !== 'object' ||
+      !ALLOWED_TRIBUTE_EVENTS.has(event.type) ||
+      (typeof event.user_id !== 'string' && typeof event.user_id !== 'number') ||
+      typeof event.amount !== 'number' ||
+      !Number.isFinite(event.amount)
+    ) {
+      return res.status(400).json({ error: 'Invalid webhook payload' });
+    }
+
+    const parsedTimestamp = event.timestamp ? new Date(event.timestamp) : new Date();
+    if (Number.isNaN(parsedTimestamp.getTime())) {
+      return res.status(400).json({ error: 'Invalid webhook timestamp' });
+    }
+
+    await tributeService.handleWebhookEvent({
+      ...event,
+      user_id: String(event.user_id),
+      timestamp: parsedTimestamp,
+    });
+    return res.json({ success: true });
   } catch (error) {
     log.error('Error handling webhook:', error);
-    res.status(500).json({ error: 'Webhook processing failed' });
+    return res.status(500).json({ error: 'Webhook processing failed' });
   }
 });
 
 export const dashboardAPI = router;
 
 /**
- * Запустить веб-сервер дашборда
+ * Создать Express-приложение дашборда
  */
-export function startDashboardServer(port: number = 3000) {
+export function createDashboardApp() {
   const app = express();
+
+  if (process.env.TRUST_PROXY === 'true') {
+    app.set('trust proxy', 1);
+  }
 
   // Security: Helmet.js for security headers
   app.use(
@@ -518,18 +575,21 @@ export function startDashboardServer(port: number = 3000) {
   );
 
   // Security: Proper CORS configuration
-  const allowedOrigins = process.env.CORS_ALLOWED_ORIGINS?.split(',') || [
-    'http://localhost:3000',
-    'http://localhost:5173',
-  ];
+  const allowedOrigins = (process.env.CORS_ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean);
+  const effectiveOrigins =
+    allowedOrigins.length > 0
+      ? allowedOrigins
+      : ['http://localhost:3000', 'http://localhost:5173'];
 
   app.use(
     cors({
       origin: (origin: string | undefined, callback: (err: Error | null, allow?: boolean) => void) => {
-        // Allow requests with no origin (like mobile apps or curl)
         if (!origin) return callback(null, true);
 
-        if (allowedOrigins.includes(origin) || process.env.NODE_ENV === 'development') {
+        if (effectiveOrigins.includes(origin) || process.env.NODE_ENV === 'development') {
           callback(null, true);
         } else {
           callback(new Error('Not allowed by CORS'));
@@ -537,13 +597,27 @@ export function startDashboardServer(port: number = 3000) {
       },
       credentials: true,
       methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-      allowedHeaders: ['Origin', 'X-Requested-With', 'Content-Type', 'Accept', 'X-API-Key'],
+      allowedHeaders: [
+        'Origin',
+        'X-Requested-With',
+        'Content-Type',
+        'Accept',
+        'X-API-Key',
+        'trbt-signature',
+      ],
     })
   );
 
-  // Middleware
-  app.use(express.json({ limit: '10mb' })); // Limit request body size
-  app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+  // Capture raw body bytes so HMAC webhook verification is immune to JSON re-serialization
+  app.use(
+    express.json({
+      limit: '1mb',
+      verify: (req, _res, buf) => {
+        (req as RawBodyRequest).rawBody = Buffer.from(buf);
+      },
+    })
+  );
+  app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 
   // Apply rate limiting to all API routes
   app.use('/api', limiter);
@@ -563,9 +637,21 @@ export function startDashboardServer(port: number = 3000) {
   // Error handler middleware (must be last)
   app.use(errorHandler);
 
-  app.listen(port, () => {
-    log.info(`\n🚀 Dashboard server running on http://localhost:${port}`);
-    log.info(`📊 API endpoints: http://localhost:${port}/api`);
+  return app;
+}
+
+/**
+ * Запустить веб-сервер дашборда
+ */
+export function startDashboardServer(
+  port: number = 3000,
+  host: string = process.env.DASHBOARD_HOST || '127.0.0.1'
+) {
+  const app = createDashboardApp();
+
+  app.listen(port, host, () => {
+    log.info(`\n🚀 Dashboard server running on http://${host}:${port}`);
+    log.info(`📊 API endpoints: http://${host}:${port}/api`);
     const apiKeySet = process.env.DASHBOARD_API_KEY ? '✓ SET' : '✗ NOT SET';
     log.info(`🔑 API Key: ${apiKeySet}`);
     log.info(`✅ Health checks: /api/health, /api/ready, /api/live`);

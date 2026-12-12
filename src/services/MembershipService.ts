@@ -222,10 +222,10 @@ export class MembershipService {
   /**
    * Sync members - remove those not in main group
    */
-  async syncMemberships(): Promise<UserToRemove[]> {
+  async syncMemberships(dryRun: boolean = config.telegram.testMode): Promise<UserToRemove[]> {
     try {
-      const testMode = config.telegram.testMode;
-      log.info(`Starting membership sync${testMode ? ' [TEST MODE]' : ''}`);
+      const testMode = dryRun;
+      log.info(`Starting membership sync${testMode ? ' [DRY RUN / TEST MODE]' : ''}`);
 
       const mainGroup = await this.groupRepo.findMainGroup();
       if (!mainGroup) {
