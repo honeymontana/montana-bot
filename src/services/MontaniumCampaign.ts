@@ -413,7 +413,8 @@ export class MontaniumCampaign implements BridgeActions {
   }
 
   private async finishCourse(lead: CourseLead) {
-    if (this.excluded.has(lead.uid) || !(await this.repo.beginCourseDrip(lead, new Date(this.now())))) {
+    const queued = !this.excluded.has(lead.uid) && await this.repo.beginCourseDrip(lead, new Date(this.now()));
+    if (!queued || await this.workQa?.held(lead.uid)) {
       await this.bonusPdf(lead, false);
     }
   }
@@ -587,12 +588,23 @@ export class MontaniumCampaign implements BridgeActions {
   }
 
   private async bonusPdf(lead: Lead, manual: boolean) {
-    if (!this.freeLesson || await this.repo.hasPdf(lead.uid)) return false;
+    if (!this.freeLesson) return false;
+    if (await this.repo.hasPdf(lead.uid)) {
+      if (manual) await this.bot.sendMessage(lead.uid, 'PDF с задачами уже есть в этом чате выше.');
+      return false;
+    }
     if (!(await this.gate.allow(lead.uid, callbackData(lead, 'give_pdf_bonus', fallbackBonus),
                                lead.course ? 'PDF мини-курса' : 'PDF'))) {
       return false;
     }
-    if (!manual && !(await this.canSendOffer(lead.uid))) return false;
+    if (!manual) {
+      const access = await this.access(lead.uid);
+      if (access === 'inside') {
+        await this.repo.stop(lead.uid, 'access');
+        return false;
+      }
+      if (access !== 'outside' || !(await this.repo.canContinue(lead.uid))) return false;
+    }
     return this.stream.send(lead.uid, lead.enrollment, {
       afterDocument: () => this.repo.recordPdf(lead, new Date(this.now())),
       offer: () => Promise.resolve(null),
@@ -630,7 +642,7 @@ export class MontaniumCampaign implements BridgeActions {
         }
         const { januaryPaymentUrl, januaryModuleUrl, januarySchoolUrl } = this.freeLesson;
         const keyboard: TelegramBot.InlineKeyboardButton[][] = [];
-        if (januaryPaymentUrl) keyboard.push([{ text: 'Оплатить Montanium', url: januaryPaymentUrl }]);
+        if (januaryPaymentUrl) keyboard.push([{ text: 'Перейти к оплате в Tribute', url: januaryPaymentUrl }]);
         if (januaryModuleUrl) keyboard.push([{ text: 'Купить отдельный модуль', url: januaryModuleUrl }]);
         if (lead.segment === 'school' && schoolVerified && januarySchoolUrl) {
           keyboard.push([{ text: 'Тариф для школьника 3900р', url: januarySchoolUrl }]);
@@ -639,7 +651,7 @@ export class MontaniumCampaign implements BridgeActions {
         return;
       }
       await this.bot.sendMessage(lead.uid, lead.course ? courseCopy(this.copy.join) : this.copy.join, {
-        reply_markup: { inline_keyboard: [[{ text: 'Оплатить Montanium', url: PAYMENT_URL }]] },
+        reply_markup: { inline_keyboard: [[{ text: 'Перейти к оплате в Tribute', url: PAYMENT_URL }]] },
       });
       log.info('Montanium join link sent', { chatId: lead.uid });
     } finally {
@@ -723,7 +735,7 @@ export class MontaniumCampaign implements BridgeActions {
       case 'EGL12':
         return { ...regular, text: evergreenSamplePing(now) };
       case 'L15':
-        return { ...regular, text: existingLessonPing(now) };
+        return { ...regular, text: existingLessonPing(now, job.name) };
       case 'FL1':
         return { ...regular, text: practiceFollowup(job.name, !sentPdf, now) };
       case 'BFL':
@@ -748,6 +760,18 @@ export class MontaniumCampaign implements BridgeActions {
       return [[{ text: 'Смотреть урок бесплатно',
         callback_data: callbackData(job, 'send_free_lesson_existing', fallbackExistingLesson) }]];
     }
+    if (job.touch === 'EGD1') {
+      return [[{
+        text: 'Смотреть урок из Montanium (8 мин)',
+        callback_data: callbackData(job, 'eg_watch_sample', fallbackExistingLesson),
+      }]];
+    }
+    if (job.touch === 'D1') {
+      return [[{
+        text: 'Смотреть урок из Montanium (8 мин)',
+        callback_data: callbackData(job, 'free_lesson_1', fallbackLesson),
+      }]];
+    }
     const campaign = job.touch === 'B1' || job.touch === 'B2';
     const button: TelegramBot.InlineKeyboardButton = campaign
       ? joinKeyboard(job, label, `broadcast_join.${job.touch.toLowerCase()}`)
@@ -755,18 +779,6 @@ export class MontaniumCampaign implements BridgeActions {
         ? { text: label, url: PAYMENT_URL }
         : joinKeyboard(job, label);
     const rows = [[button]];
-    if (job.touch === 'EGD1') {
-      rows.unshift([{
-        text: 'Смотреть урок по Python бесплатно',
-        callback_data: callbackData(job, 'eg_watch_sample', fallbackExistingLesson),
-      }]);
-    }
-    if (job.touch === 'D1') {
-      rows.unshift([{
-        text: this.freeLesson ? 'Смотреть урок бесплатно' : 'Смотреть 1-й урок бесплатно',
-        callback_data: callbackData(job, 'free_lesson_1', fallbackLesson),
-      }]);
-    }
     if (job.touch === 'FL0') {
       rows.push([{
         text: 'Забрать бесплатный PDF с задачами',

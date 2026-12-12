@@ -273,7 +273,7 @@ it('gates PDF on both the materials button and direct start, then checks again o
     reply_markup: {
       inline_keyboard: [
         [{ text: 'Подписаться на канал', url: 'https://t.me/montanium_demo' }],
-        [{ text: 'Я подписался, проверить', callback_data: `e:${enrollment}:verify_materials` }],
+        [{ text: 'Я подписался, открыть материал', callback_data: `e:${enrollment}:verify_materials` }],
       ],
     },
   });
@@ -332,12 +332,15 @@ it('withholds both free resources when the bot cannot check public-channel membe
   );
 });
 
-it('puts the lesson button on D1 and keeps marketing delivery paused independently', async () => {
-  const { campaign, bot } = setup();
+it('puts only the lesson button on D1 and EGD1 announcements and keeps marketing delivery paused independently', async () => {
+  const { campaign, bot } = setup(OFFER_END - 60_000, false, true);
   await campaign['deliver']({ ...lead, touch: 'D1' });
   expect(bot.sendMessage.mock.lastCall?.[2].reply_markup.inline_keyboard).toEqual([
-    [{ text: 'Смотреть 1-й урок бесплатно', callback_data: `e:${enrollment}:free_lesson_1` }],
-    [joinKeyboard(lead, 'Вступить')],
+    [{ text: 'Смотреть урок из Montanium (8 мин)', callback_data: `e:${enrollment}:free_lesson_1` }],
+  ]);
+  await campaign['deliver']({ ...lead, touch: 'EGD1', course: true });
+  expect(bot.sendMessage.mock.lastCall?.[2].reply_markup.inline_keyboard).toEqual([
+    [{ text: 'Смотреть урок из Montanium (8 мин)', callback_data: `e:${enrollment}:eg_watch_sample` }],
   ]);
   const paused = setup(OFFER_END - 1_000, true);
   await paused.campaign.start();
@@ -347,6 +350,13 @@ it('puts the lesson button on D1 and keeps marketing delivery paused independent
   expect(MontaniumRepository.prototype.due).not.toHaveBeenCalled();
   expect(paused.bot.sendMessage).not.toHaveBeenCalled();
   await paused.campaign.stop();
+});
+
+it('validates the canonical montanium-v10-copy.json bundle against MontaniumCopy rules', () => {
+  const canonical = new MontaniumCopy(path.resolve(__dirname, '../../services/montanium-v10-copy.json'));
+  expect(canonical.join).toContain('Переменная это коробочка'.toLowerCase());
+  expect(canonical.touch('D2', 'work', 'Никита').text.length).toBeLessThanOrEqual(850);
+  expect(canonical.touch('B2', 'uni', 'Никита').text.length).toBeLessThanOrEqual(850);
 });
 
 it('does not send if a Tribute purchase, channel membership, unknown status, or deadline excludes the person', async () => {

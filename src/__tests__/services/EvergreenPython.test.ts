@@ -85,22 +85,25 @@ withPostgres('Evergreen Python in PostgreSQL', () => {
     expect(bot.copyMessage).toHaveBeenLastCalledWith(lead.uid, '-123', 10,
       { caption: 'Урок 1 из 3', protect_content: true });
 
-    move(13 * minute - 1);
+    move(25 * minute - 1);
     await course.tick(() => true);
     expect((await repo.current(lead))?.opened).toBe(1);
     move(1);
     await course.tick(() => true);
     await course.video(lead, 2);
-    move(13 * minute);
+    move(25 * minute);
     await course.tick(() => true);
     await course.video(lead, 3);
     expect(bot.copyMessage).toHaveBeenLastCalledWith(lead.uid, '-123', 12, expect.objectContaining({
-      caption: 'Урок 3 из 3', protect_content: true,
-      reply_markup: { inline_keyboard: [[{
-        text: 'Вступить в Montanium', callback_data: `e:${lead.enrollment}:join`,
-      }]] },
+      caption: expect.stringContaining('Урок 3 из 3. Полная лестница от нуля до Linux и Си'),
+      protect_content: true,
+      reply_markup: { inline_keyboard: [
+        [{ text: 'Забрать PDF с задачами и промптом', callback_data: `e:${lead.enrollment}:give_pdf_bonus` }],
+        [{ text: 'Смотреть урок из Montanium (8 мин)', callback_data: `e:${lead.enrollment}:eg_watch_sample` }],
+        [{ text: 'Вступить в Montanium', callback_data: `e:${lead.enrollment}:join` }],
+      ] },
     }));
-    move(15 * minute);
+    move(25 * minute);
     await Promise.all([course.tick(() => true), course.tick(() => true)]);
     expect(hooks.finish).toHaveBeenCalledTimes(1);
     await course.report();
@@ -111,16 +114,24 @@ withPostgres('Evergreen Python in PostgreSQL', () => {
     }));
   });
 
-  it('sends an unwatched reminder once and advances thirty minutes after it', async () => {
+  it('sends an unwatched reminder at +10m, a next-day reminder at +24h, and resumes when clicked', async () => {
     const { course, bot, move } = fixture();
     await course.continue(lead, 'zero', 40, false);
     move(10 * minute);
     await Promise.all([course.tick(() => true), course.tick(() => true)]);
     expect(bot.sendMessage).toHaveBeenCalledTimes(2);
-    move(30 * minute);
+    move(24 * 60 * minute - 1);
+    await course.tick(() => true);
+    expect(bot.sendMessage).toHaveBeenCalledTimes(2);
+    move(1);
+    await course.tick(() => true);
+    expect(bot.sendMessage).toHaveBeenCalledTimes(3);
+    expect((await repo.current(lead))?.opened).toBe(1);
+    expect((await repo.current(lead))?.action).toBe('waiting');
+    await course.video(lead, 1);
+    move(25 * minute);
     await course.tick(() => true);
     expect((await repo.current(lead))?.opened).toBe(2);
-    expect(bot.copyMessage).not.toHaveBeenCalled();
   });
 
   it('unlocks all lessons for members and uses the January version without sales buttons', async () => {
