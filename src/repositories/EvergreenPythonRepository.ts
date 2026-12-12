@@ -125,7 +125,16 @@ export class EvergreenPythonRepository {
          WHERE enrollment_id=$1 AND telegram_id=$2 FOR UPDATE`, [lead.enrollment, lead.uid]
       );
       const run = rows[0];
-      if (!run || run.opened < lesson) return { kind: 'unavailable' };
+      if (!run) return { kind: 'unavailable' };
+      if (run.opened < lesson) {
+        if (lesson !== run.opened + 1) return { kind: 'unavailable' };
+        const prev = await db.query(
+          `SELECT 1 FROM montanium_eg_python_lessons
+           WHERE enrollment_id=$1 AND lesson=$2 AND telegram_message_id IS NOT NULL`,
+          [lead.enrollment, lesson - 1]
+        );
+        if (!prev.rowCount) return { kind: 'unavailable' };
+      }
       const claim = await db.query(
         `INSERT INTO montanium_eg_python_lessons (enrollment_id,lesson,requested_at)
          VALUES ($1,$2,$3) ON CONFLICT (enrollment_id,lesson) DO UPDATE
@@ -134,11 +143,11 @@ export class EvergreenPythonRepository {
         [lead.enrollment, lesson, at]
       );
       if (!claim.rowCount) return { kind: 'already' };
-      if (run.opened !== lesson || !run.action) return { kind: 'send', version: null };
+      if (lesson < run.opened || !run.action) return { kind: 'send', version: null };
       await db.query(
-        `UPDATE montanium_eg_python_runs SET next_action=$2,due_at=$3,version=version+1
+        `UPDATE montanium_eg_python_runs SET opened=$2,next_action=$3,due_at=$4,version=version+1
          WHERE enrollment_id=$1`,
-        [lead.enrollment, nextAfter(lesson), afterVideo(at, lesson)]
+        [lead.enrollment, lesson, nextAfter(lesson), afterVideo(at, lesson)]
       );
       return { kind: 'send', version: run.version + 1 };
     });
