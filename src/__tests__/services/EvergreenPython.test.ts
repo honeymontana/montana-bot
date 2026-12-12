@@ -82,8 +82,13 @@ withPostgres('Evergreen Python in PostgreSQL', () => {
     await Promise.all([course.video(lead, 1), course.video(lead, 1)]);
     expect(await repo.advance(reminder, at(10 * minute))).toBe(false);
     expect(bot.copyMessage).toHaveBeenCalledTimes(1);
-    expect(bot.copyMessage).toHaveBeenLastCalledWith(lead.uid, '-123', 10,
-      { caption: 'Урок 1 из 3', protect_content: true });
+    expect(bot.copyMessage).toHaveBeenLastCalledWith(lead.uid, '-123', 10, {
+      caption: 'Урок 1 из 3',
+      protect_content: true,
+      reply_markup: { inline_keyboard: [[{
+        text: 'Следующая часть (урок 2) →', callback_data: `e:${lead.enrollment}:eg_watch2`,
+      }]] },
+    });
 
     move(25 * minute - 1);
     await course.tick(() => true);
@@ -112,6 +117,41 @@ withPostgres('Evergreen Python in PostgreSQL', () => {
     expect(hooks.report).toHaveBeenLastCalledWith(expect.objectContaining({
       lesson_number: 3, source_funnel: lead.source, enrollment_id: lead.enrollment,
     }));
+  });
+
+  it('lets fast viewers advance immediately via the next-part button without duplicate 25-minute announcements', async () => {
+    const { course, bot, hooks, move } = fixture();
+    await course.continue(lead, 'tried', 40, false);
+    // Cannot jump to lesson 2 before lesson 1 is delivered
+    await course.video(lead, 2);
+    expect(bot.copyMessage).not.toHaveBeenCalled();
+
+    await course.video(lead, 1);
+    expect(bot.copyMessage).toHaveBeenCalledTimes(1);
+    // Cannot skip straight from 1 to 3
+    await course.video(lead, 3);
+    expect(bot.copyMessage).toHaveBeenCalledTimes(1);
+
+    // 6 minutes later (2x speed), user clicks next-part button for lesson 2
+    move(6 * minute);
+    await course.video(lead, 2);
+    expect(bot.copyMessage).toHaveBeenCalledTimes(2);
+    expect((await repo.current(lead))?.opened).toBe(2);
+
+    // At +25m from lesson 1, no stale lesson-2 announcement fires
+    move(19 * minute);
+    const messagesBefore = bot.sendMessage.mock.calls.length;
+    await course.tick(() => true);
+    expect(bot.sendMessage.mock.calls.length).toBe(messagesBefore);
+
+    // User immediately clicks next-part button for lesson 3
+    await course.video(lead, 3);
+    expect(bot.copyMessage).toHaveBeenCalledTimes(3);
+    expect((await repo.current(lead))?.opened).toBe(3);
+
+    move(25 * minute);
+    await course.tick(() => true);
+    expect(hooks.finish).toHaveBeenCalledTimes(1);
   });
 
   it('sends an unwatched reminder at +10m, a next-day reminder at +24h, and resumes when clicked', async () => {

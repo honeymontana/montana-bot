@@ -37,6 +37,10 @@ function watch(lead: CourseLead, lesson: CourseLesson) {
   return button(lead, `Смотреть урок ${lesson}`, `eg_watch${lesson}`);
 }
 
+function nextPart(lead: CourseLead, nextLesson: CourseLesson) {
+  return button(lead, `Следующая часть (урок ${nextLesson}) →`, `eg_watch${nextLesson}`);
+}
+
 function lesson3Buttons(lead: CourseLead): TelegramBot.InlineKeyboardButton[][] {
   return [
     [button(lead, 'Забрать PDF с задачами и промптом', 'give_pdf_bonus')],
@@ -135,16 +139,27 @@ export class EvergreenPython {
     const claimed = await this.repo.claimVideo(lead, lesson, new Date(this.now()));
     if (claimed.kind === 'unavailable') return;
     if (claimed.kind === 'already') {
-      await this.bot.sendMessage(lead.uid, 'Этот урок уже запрошен. Проверь сообщения выше.');
+      const next = lesson < 3
+        ? { reply_markup: { inline_keyboard: [[nextPart(lead, (lesson + 1) as CourseLesson)]] } }
+        : undefined;
+      await this.bot.sendMessage(
+        lead.uid,
+        lesson < 3
+          ? 'Этот урок уже запрошен. Проверь сообщения выше или открывай следующую часть.'
+          : 'Этот урок уже запрошен. Проверь сообщения выше.',
+        next,
+      );
       return;
     }
     const source = lesson === 3 && this.now() >= OFFER_END ? this.media.ids[3] : this.media.ids[lesson - 1];
     const outsideLesson3 = access === 'outside' && lesson === 3;
-    const options = outsideLesson3
-      ? { reply_markup: { inline_keyboard: lesson3Buttons(lead) } }
-      : access === 'unknown' && lesson === 3
-        ? { reply_markup: { inline_keyboard: [[button(lead, 'Забрать PDF с задачами и промптом', 'give_pdf_bonus')]] } }
-        : {};
+    const options = lesson < 3
+      ? { reply_markup: { inline_keyboard: [[nextPart(lead, (lesson + 1) as CourseLesson)]] } }
+      : outsideLesson3
+        ? { reply_markup: { inline_keyboard: lesson3Buttons(lead) } }
+        : access === 'unknown' && lesson === 3
+          ? { reply_markup: { inline_keyboard: [[button(lead, 'Забрать PDF с задачами и промптом', 'give_pdf_bonus')]] } }
+          : {};
     const caption = outsideLesson3 ? courseLesson3Caption(this.now()) : `Урок ${lesson} из 3`;
     try {
       const sent = source
