@@ -67,6 +67,7 @@ const configSchema = Joi.object({
   // /old: personal "forever" prices from the Tribute history; an empty key keeps it off.
   // The offer links live only in the server .env: they are cheaper than the public page.
   TRIBUTE_API_KEY: Joi.string().optional().allow('').default(''),
+  TRIBUTE_WEBHOOK_SECRET: Joi.string().optional().allow('').default(''),
   TRIBUTE_SUBSCRIBERS_URL: Joi.string()
     .uri({ scheme: ['https'] })
     .default('https://tribute.tg/api/v1/subscribers'),
@@ -187,6 +188,7 @@ export const config = {
   },
   oldOffer: {
     apiKey: envVars.TRIBUTE_API_KEY as string,
+    webhookSecret: (envVars.TRIBUTE_WEBHOOK_SECRET || envVars.TRIBUTE_API_KEY) as string,
     subscribersUrl: envVars.TRIBUTE_SUBSCRIBERS_URL as string,
     montaniumLinks: envVars.MONTANIUM_TRIBUTE_LINKS as string,
     oldUrl: envVars.OLD_OFFER_URL as string,

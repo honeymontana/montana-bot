@@ -1,10 +1,29 @@
+import crypto from 'crypto';
 import {
   Client,
   GatewayIntentBits,
   Guild,
   GuildMember,
+  Interaction,
+  Message,
+  Partials,
   VoiceState,
 } from 'discord.js';
+
+export interface PendingDiscordVerification {
+  code: string;
+  telegramId: number;
+  chatId: number;
+  expectedUsername?: string;
+  expiresAt: number;
+}
+
+export interface DiscordUserIdentity {
+  id: string;
+  username: string;
+  discriminator?: string;
+  avatar?: string | null;
+}
 import TelegramBot from 'node-telegram-bot-api';
 import { DiscordRepository } from '../repositories/DiscordRepository';
 import { UserRepository } from '../repositories/UserRepository';
@@ -21,14 +40,24 @@ export class DiscordService {
   private lastVoiceNotification: number = 0;
   private lastMontanaNotification: number = 0;
   private voiceChannelCache: Map<string, number> = new Map();
+  private pendingVerifications: Map<string, PendingDiscordVerification> = new Map();
+  private failedVerificationAttempts: Map<string, number[]> = new Map();
+  private static readonly VERIFICATION_TTL_MS = 15 * 60 * 1000;
+  private static readonly MAX_PENDING_VERIFICATIONS = 5000;
+  private static readonly MAX_FAILED_ATTEMPTS = 5;
 
   constructor(bot?: TelegramBot) {
+    const intents = [
+      GatewayIntentBits.Guilds,
+      GatewayIntentBits.GuildMembers,
+      GatewayIntentBits.GuildVoiceStates,
+      GatewayIntentBits.DirectMessages,
+    ].filter((intent): intent is GatewayIntentBits => typeof intent === 'number');
+    const partials = Partials?.Channel !== undefined ? [Partials.Channel] : [];
+
     this.client = new Client({
-      intents: [
-        GatewayIntentBits.Guilds,
-        GatewayIntentBits.GuildMembers,
-        GatewayIntentBits.GuildVoiceStates, // Для отслеживания voice
-      ],
+      intents,
+      ...(partials.length > 0 ? { partials } : {}),
     });
 
     this.discordRepo = new DiscordRepository();
@@ -52,6 +81,7 @@ export class DiscordService {
     this.client.on('clientReady', async () => {
       log.info('Discord bot connected', { tag: this.client.user?.tag });
       this.isConnected = true;
+      await this.registerVerificationCommand();
     });
 
     this.client.on('error', (error) => {
@@ -63,11 +93,341 @@ export class DiscordService {
       this.isConnected = false;
     });
 
+    this.client.on('interactionCreate', async (interaction: Interaction) => {
+      await this.handleInteraction(interaction);
+    });
+
+    this.client.on('messageCreate', async (message: Message) => {
+      await this.handleVerificationMessage(message);
+    });
 
     // Track voice state changes
     this.client.on('voiceStateUpdate', async (oldState, newState) => {
       await this.handleVoiceStateUpdate(oldState, newState);
     });
+  }
+
+  /**
+   * Register /verify guild slash command so users can confirm ownership ephemerally
+   */
+  private async registerVerificationCommand(): Promise<void> {
+    try {
+      if (!config.discord.guildId) return;
+      const guild = await this.getGuild(config.discord.guildId);
+      if (!guild || !(guild as any).commands?.create) return;
+      await guild.commands.create({
+        name: 'verify',
+        description: 'Подтвердить привязку Discord аккаунта к Telegram боту Montana',
+        options: [
+          {
+            name: 'code',
+            description: 'Одноразовый код из Telegram бота (/discord)',
+            type: 3, // ApplicationCommandOptionType.String
+            required: true,
+          },
+        ],
+      });
+      log.info('Registered Discord /verify slash command');
+    } catch (error) {
+      log.warn('Could not register Discord /verify slash command (DM verification remains active)', {
+        error,
+      });
+    }
+  }
+
+  private async handleInteraction(interaction: Interaction): Promise<void> {
+    try {
+      if (!interaction.isChatInputCommand?.() || interaction.commandName !== 'verify') {
+        return;
+      }
+      const code = interaction.options.getString('code', true);
+      const outcome = await this.completeVerification(code, {
+        id: interaction.user.id,
+        username: interaction.user.username,
+        discriminator: interaction.user.discriminator,
+        avatar: interaction.user.avatar,
+      });
+      await interaction.reply({
+        content: outcome.message,
+        ephemeral: true,
+      });
+    } catch (error) {
+      log.error('Failed to handle Discord verification interaction', error);
+    }
+  }
+
+  private async handleVerificationMessage(message: Message): Promise<void> {
+    try {
+      if (!message?.author || message.author.bot) return;
+      const isDirectMessage = !message.guildId;
+      const botId = this.client.user?.id;
+      const isBotMentioned = Boolean(
+        botId && message.mentions?.users?.has?.(botId)
+      );
+      if (!isDirectMessage && !isBotMentioned) {
+        return;
+      }
+
+      const rawText = (message.content || '')
+        .replace(/<@!?\d+>/g, '')
+        .trim();
+      const match = rawText.match(/^(?:\/?verify\s+)?(?:code:\s*)?([a-f0-9]{8})$/i);
+      if (!match) {
+        if (isDirectMessage && rawText.length > 0) {
+          await message.reply(
+            'Чтобы привязать Discord к Telegram, запросите код командой `/discord` в Telegram-боте и отправьте сюда 8-значный код.'
+          );
+        }
+        return;
+      }
+
+      const outcome = await this.completeVerification(match[1], {
+        id: message.author.id,
+        username: message.author.username,
+        discriminator: message.author.discriminator,
+        avatar: message.author.avatar,
+      });
+      await message.reply(outcome.message);
+    } catch (error) {
+      log.error('Failed to handle Discord verification message', error);
+    }
+  }
+
+  private cleanupExpiredVerifications(now: number = Date.now()): void {
+    for (const [code, entry] of this.pendingVerifications.entries()) {
+      if (entry.expiresAt <= now) {
+        this.pendingVerifications.delete(code);
+      }
+    }
+    for (const [discordId, stamps] of this.failedVerificationAttempts.entries()) {
+      const recent = stamps.filter((ts) => now - ts < DiscordService.VERIFICATION_TTL_MS);
+      if (recent.length === 0) {
+        this.failedVerificationAttempts.delete(discordId);
+      } else {
+        this.failedVerificationAttempts.set(discordId, recent);
+      }
+    }
+  }
+
+  private recordFailedAttempt(discordUserId: string, now: number = Date.now()): void {
+    const stamps = (this.failedVerificationAttempts.get(discordUserId) || []).filter(
+      (ts) => now - ts < DiscordService.VERIFICATION_TTL_MS
+    );
+    stamps.push(now);
+    this.failedVerificationAttempts.set(discordUserId, stamps);
+  }
+
+  private isRateLimitedForVerification(discordUserId: string, now: number = Date.now()): boolean {
+    const stamps = (this.failedVerificationAttempts.get(discordUserId) || []).filter(
+      (ts) => now - ts < DiscordService.VERIFICATION_TTL_MS
+    );
+    return stamps.length >= DiscordService.MAX_FAILED_ATTEMPTS;
+  }
+
+  private async isTelegramUserInMainGroup(telegramId: number): Promise<boolean> {
+    if (this.bot) {
+      try {
+        const member = await this.bot.getChatMember(config.telegram.mainGroupId, telegramId);
+        return ['member', 'administrator', 'creator'].includes(member.status);
+      } catch (apiError) {
+        log.warn('Telegram API check failed, falling back to DB', {
+          telegramId,
+          error: apiError,
+        });
+      }
+    }
+    return this.userRepo.isUserInGroup(telegramId, config.telegram.mainGroupId);
+  }
+
+  /**
+   * Issue a short-lived single-use verification code to prove Discord account ownership
+   */
+  issueVerificationCode(
+    telegramId: number,
+    chatId: number,
+    expectedDiscordUsername?: string
+  ): { code: string; expiresInMinutes: number } {
+    const now = Date.now();
+    this.cleanupExpiredVerifications(now);
+
+    // Replace any previous pending code for this Telegram user
+    for (const [existingCode, entry] of this.pendingVerifications.entries()) {
+      if (entry.telegramId === telegramId) {
+        this.pendingVerifications.delete(existingCode);
+      }
+    }
+
+    if (this.pendingVerifications.size >= DiscordService.MAX_PENDING_VERIFICATIONS) {
+      const oldestKey = this.pendingVerifications.keys().next().value;
+      if (oldestKey) {
+        this.pendingVerifications.delete(oldestKey);
+      }
+    }
+
+    let code = crypto.randomBytes(4).toString('hex').toUpperCase();
+    while (this.pendingVerifications.has(code)) {
+      code = crypto.randomBytes(4).toString('hex').toUpperCase();
+    }
+
+    const cleanExpected = expectedDiscordUsername?.trim().replace(/^@/, '') || undefined;
+    this.pendingVerifications.set(code, {
+      code,
+      telegramId,
+      chatId,
+      expectedUsername: cleanExpected,
+      expiresAt: now + DiscordService.VERIFICATION_TTL_MS,
+    });
+
+    return {
+      code,
+      expiresInMinutes: Math.round(DiscordService.VERIFICATION_TTL_MS / 60000),
+    };
+  }
+
+  /**
+   * Complete Discord linking after verifying ownership from the Discord user session
+   */
+  async completeVerification(
+    rawCode: string,
+    discordUser: DiscordUserIdentity
+  ): Promise<{ ok: boolean; message: string }> {
+    const now = Date.now();
+    this.cleanupExpiredVerifications(now);
+
+    if (this.isRateLimitedForVerification(discordUser.id, now)) {
+      return {
+        ok: false,
+        message: '❌ Слишком много неверных попыток. Подождите 15 минут и запросите новый код в Telegram.',
+      };
+    }
+
+    const normalized = (rawCode || '')
+      .trim()
+      .replace(/^\/?verify\s+/i, '')
+      .replace(/^code:\s*/i, '')
+      .trim()
+      .toUpperCase();
+
+    if (!/^[A-F0-9]{8}$/.test(normalized)) {
+      this.recordFailedAttempt(discordUser.id, now);
+      return {
+        ok: false,
+        message: '❌ Неверный формат кода. Введите 8-значный код из Telegram бота.',
+      };
+    }
+
+    const challenge = this.pendingVerifications.get(normalized);
+    if (!challenge || challenge.expiresAt <= now) {
+      this.pendingVerifications.delete(normalized);
+      this.recordFailedAttempt(discordUser.id, now);
+      return {
+        ok: false,
+        message: '❌ Код не найден или истёк. Запросите новый код командой `/discord` в Telegram.',
+      };
+    }
+
+    if (
+      challenge.expectedUsername &&
+      discordUser.username.toLowerCase() !== challenge.expectedUsername.toLowerCase()
+    ) {
+      this.recordFailedAttempt(discordUser.id, now);
+      log.warn('Discord verification username mismatch', {
+        telegramId: challenge.telegramId,
+        expectedUsername: challenge.expectedUsername,
+        actualDiscordId: discordUser.id,
+        actualUsername: discordUser.username,
+      });
+      return {
+        ok: false,
+        message: `❌ Этот код был запрошен для Discord пользователя ${challenge.expectedUsername}.`,
+      };
+    }
+
+    const existingDiscordLink = await this.discordRepo.findByDiscordId(discordUser.id);
+    if (existingDiscordLink && Number(existingDiscordLink.telegram_id) !== challenge.telegramId) {
+      return {
+        ok: false,
+        message: '❌ Этот Discord аккаунт уже привязан к другому Telegram аккаунту.',
+      };
+    }
+
+    const member = await this.getMember(discordUser.id);
+    if (!member) {
+      return {
+        ok: false,
+        message: '❌ Сначала вступите на Discord сервер Montana, затем повторите подтверждение.',
+      };
+    }
+
+    const isInMainGroup = await this.isTelegramUserInMainGroup(challenge.telegramId);
+    if (!isInMainGroup) {
+      this.pendingVerifications.delete(normalized);
+      return {
+        ok: false,
+        message: '❌ Для привязки Discord необходимо быть участником основной Telegram группы Montana.',
+      };
+    }
+
+    // Consume single-use challenge before mutating links/roles
+    this.pendingVerifications.delete(normalized);
+    this.failedVerificationAttempts.delete(discordUser.id);
+
+    const existingTelegramLink = await this.discordRepo.findByTelegramId(challenge.telegramId);
+    if (existingTelegramLink && existingTelegramLink.discord_id !== discordUser.id) {
+      await this.deactivateOldLink(challenge.telegramId);
+      log.info('Replacing old Discord link after ownership verification', {
+        telegramId: challenge.telegramId,
+        oldDiscordId: existingTelegramLink.discord_id,
+        newDiscordId: discordUser.id,
+      });
+    }
+
+    await this.discordRepo.upsert({
+      telegram_id: challenge.telegramId,
+      discord_id: discordUser.id,
+      discord_username: discordUser.username,
+      discord_discriminator: discordUser.discriminator || '0',
+      discord_avatar: discordUser.avatar || undefined,
+      guild_id: config.discord.guildId,
+      last_discord_change: new Date(),
+    });
+
+    const roleAdded = config.discord.memberRoleId
+      ? await this.addRole(discordUser.id, config.discord.memberRoleId)
+      : false;
+
+    if (this.bot) {
+      try {
+        await this.bot.sendMessage(
+          challenge.chatId,
+          `✅ Discord аккаунт подтверждён и привязан!
+
+` +
+            `Discord: ${discordUser.username}
+` +
+            `${roleAdded ? 'Роль с доступом автоматически назначена.' : 'Привязка сохранена.'}`
+        );
+      } catch (notifyError) {
+        log.warn('Could not send Discord link confirmation to Telegram chat', {
+          telegramId: challenge.telegramId,
+          error: notifyError,
+        });
+      }
+    }
+
+    log.info('Discord account linked with ownership proof', {
+      telegramId: challenge.telegramId,
+      discordId: discordUser.id,
+      discordUsername: discordUser.username,
+      roleAdded,
+    });
+
+    return {
+      ok: true,
+      message: `✅ Discord аккаунт ${discordUser.username} успешно привязан к Telegram!${
+        roleAdded ? ' Роль выдана.' : ''
+      }`,
+    };
   }
 
   /**

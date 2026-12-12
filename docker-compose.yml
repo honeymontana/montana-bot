@@ -6,14 +6,14 @@ services:
     environment:
       POSTGRES_DB: ${DB_NAME:-montana_bot}
       POSTGRES_USER: ${DB_USER:-montana}
-      POSTGRES_PASSWORD: ${DB_PASSWORD:-montana_secure_password}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set}
       POSTGRES_INITDB_ARGS: "--encoding=UTF-8 --lc-collate=C --lc-ctype=C"
     volumes:
       - postgres-data:/var/lib/postgresql/data
       - ./init-db.sql:/docker-entrypoint-initdb.d/init-db.sql:ro
       - ./migrations:/migrations:ro
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-montana} -d ${DB_NAME:-montana_bot}"]
       interval: 10s
@@ -33,13 +33,13 @@ services:
         condition: service_healthy
     environment:
       - NODE_ENV=production
-      - BOT_TOKEN=${BOT_TOKEN}
+      - BOT_TOKEN=${BOT_TOKEN:?BOT_TOKEN must be set}
       - DB_HOST=postgres
       - DB_PORT=5432
       - DB_NAME=${DB_NAME:-montana_bot}
       - DB_USER=${DB_USER:-montana}
-      - DB_PASSWORD=${DB_PASSWORD:-montana_secure_password}
-      - MAIN_GROUP_ID=${MAIN_GROUP_ID}
+      - DB_PASSWORD=${DB_PASSWORD:?DB_PASSWORD must be set}
+      - MAIN_GROUP_ID=${MAIN_GROUP_ID:?MAIN_GROUP_ID must be set}
       - CHECK_INTERVAL_MINUTES=${CHECK_INTERVAL_MINUTES:-5}
       - LOG_LEVEL=${LOG_LEVEL:-info}
       - ADMIN_IDS=${ADMIN_IDS}
@@ -59,7 +59,7 @@ services:
     volumes:
       - ./logs:/app/logs
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     networks:
       - montana-network
     logging:
@@ -83,17 +83,20 @@ services:
       - DB_PORT=5432
       - DB_NAME=${DB_NAME:-montana_bot}
       - DB_USER=${DB_USER:-montana}
-      - DB_PASSWORD=${DB_PASSWORD:-montana_secure_password}
+      - DB_PASSWORD=${DB_PASSWORD:?DB_PASSWORD must be set}
+      - DASHBOARD_HOST=0.0.0.0
       - DASHBOARD_PORT=${DASHBOARD_PORT:-3000}
-      - DASHBOARD_API_KEY=${DASHBOARD_API_KEY:-montana-secret-key-2026}
-      - BOT_TOKEN=${BOT_TOKEN}
-      - MAIN_GROUP_ID=${MAIN_GROUP_ID}
+      - DASHBOARD_API_KEY=${DASHBOARD_API_KEY:?DASHBOARD_API_KEY must be set}
+      - TRIBUTE_WEBHOOK_SECRET=${TRIBUTE_WEBHOOK_SECRET:-}
+      - TRIBUTE_API_KEY=${TRIBUTE_API_KEY:-}
+      - BOT_TOKEN=${BOT_TOKEN:?BOT_TOKEN must be set}
+      - MAIN_GROUP_ID=${MAIN_GROUP_ID:?MAIN_GROUP_ID must be set}
     command: npm run dashboard:start
     volumes:
       - ./logs:/app/logs
       - ./dashboard:/app/dashboard
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     networks:
       - montana-network
     logging:

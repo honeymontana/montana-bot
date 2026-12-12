@@ -39,7 +39,6 @@ export class TelegramClientService {
       });
 
       log.info('TelegramClient connected successfully');
-      log.info('Session string:', this.client.session.save());
 
       return true;
     } catch (error) {
