@@ -4,7 +4,8 @@ import type { EvergreenSource, LessonReceipt } from '../services/MontaniumFreeLe
 import type { Lead } from './MontaniumRepository';
 
 const minute = 60_000;
-type CourseAction = 'announce' | 'reminder' | 'finish';
+const day = 24 * 60 * minute;
+type CourseAction = 'announce' | 'reminder' | 'reminder_24h' | 'waiting' | 'finish';
 
 export type CourseLead = Lead & { enrollment: string; source: EvergreenSource; course: true };
 
@@ -27,8 +28,8 @@ function nextAfter(lesson: CourseLesson): CourseAction {
   return lesson === 3 ? 'finish' : 'announce';
 }
 
-function afterVideo(at: Date, lesson: CourseLesson): Date {
-  return new Date(at.getTime() + (lesson === 3 ? 15 : 13) * minute);
+function afterVideo(at: Date, _lesson: CourseLesson): Date {
+  return new Date(at.getTime() + 25 * minute);
 }
 
 export class EvergreenPythonRepository {
@@ -88,16 +89,31 @@ export class EvergreenPythonRepository {
     const announcing = job.action === 'announce';
     const done = job.action === 'finish';
     const opened = announcing ? job.opened + 1 : job.opened;
-    const next = done ? null : announcing ? 'reminder' : nextAfter(job.opened);
-    const delay = announcing ? (opened === 3 ? 15 : 10) : job.opened === 3 ? 120 : 30;
+    let next: CourseAction | null;
+    let dueAt: Date | null;
+    if (done) {
+      next = null;
+      dueAt = null;
+    } else if (announcing) {
+      next = 'reminder';
+      dueAt = new Date(at.getTime() + (opened === 3 ? 15 : 10) * minute);
+    } else if (job.action === 'reminder' && job.opened < 3) {
+      next = 'reminder_24h';
+      dueAt = new Date(at.getTime() + day);
+    } else if (job.action === 'reminder_24h') {
+      next = 'waiting';
+      dueAt = null;
+    } else {
+      next = nextAfter(job.opened);
+      dueAt = new Date(at.getTime() + (job.opened === 3 ? 120 : 30) * minute);
+    }
     const { rowCount } = await pool.query(
       `UPDATE montanium_eg_python_runs
        SET opened=$4,next_action=$5,due_at=$6,version=version+1
        WHERE enrollment_id=$1 AND version=$2 AND due_at<=$3
        AND NOT EXISTS (SELECT 1 FROM montanium_v10_people p
                        WHERE p.telegram_id=$7 AND p.opted_out_at IS NOT NULL)`,
-      [job.enrollment, job.version, at, opened, next, done ? null : new Date(at.getTime() + delay * minute),
-        job.uid]
+      [job.enrollment, job.version, at, opened, next, dueAt, job.uid]
     );
     return rowCount === 1;
   }

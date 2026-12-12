@@ -45,9 +45,9 @@ it('sends the approved opening and records the confirmed message ID', async () =
   await campaign.tick();
   expect(bot.sendMessage).toHaveBeenCalledWith(
     uid,
-    expect.stringMatching(/^результаты ребят с нашей программы по QA\n\n180 000 ₽/),
+    expect.stringMatching(/^Когда у тебя уже есть основная работа, счета и график 5\/2/),
     expect.objectContaining({ reply_markup: { inline_keyboard: [[{
-      text: 'да, расскажи', url: 'https://t.me/montanaitbot?start=qa_work_intro',
+      text: 'Открыть первый урок по QA', url: 'https://t.me/montanaitbot?start=qa_work_intro',
     }]] } })
   );
   expect(repo.confirmed).toHaveBeenCalledWith(job, new Date(now), new Date(now), 501);

@@ -257,4 +257,33 @@ describe('attachCrmBridge', () => {
       expect.objectContaining({ text: expect.any(String) })
     );
   });
+
+  it('forwards private non-command user messages to CRM Inbox while skipping commands and local prompts', async () => {
+    const { isForwardablePrivateMessage } = await import('../../services/CrmBridge');
+    const { bot, original } = fakeBot();
+    const { http, post } = httpReturning(200);
+    const pendingNickname = new Set<number>();
+    attachCrmBridge(
+      bot,
+      bridge(http),
+      undefined,
+      undefined,
+      (u) => isForwardablePrivateMessage(u) && !pendingNickname.has(u.message!.from!.id)
+    );
+
+    const question = startUpdate('Подскажи, можно оплатить зарубежной картой?', 'private', 301);
+    bot.processUpdate(question);
+    await flush();
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(post.mock.calls[0][1]).toBe(question);
+    expect(original).toHaveBeenCalledWith(question);
+
+    // Commands and group chats must never be forwarded as inbox replies
+    bot.processUpdate(startUpdate('/minecraft', 'private', 302));
+    bot.processUpdate(startUpdate('привет', 'supergroup', 303));
+    pendingNickname.add(42);
+    bot.processUpdate(startUpdate('Notch_42', 'private', 304));
+    await flush();
+    expect(post).toHaveBeenCalledTimes(1);
+  });
 });

@@ -178,6 +178,23 @@ export class CrmBridge {
   }
 }
 
+export function isForwardablePrivateMessage(update: TelegramBot.Update): boolean {
+  if (update.callback_query) return false;
+  const message = update.message;
+  if (!message || message.chat?.type !== 'private') return false;
+  if (!message.from?.id || message.from.is_bot || message.chat.id !== message.from.id) return false;
+  const hasContent = Boolean(
+    message.text ||
+      message.caption ||
+      message.photo ||
+      message.document ||
+      message.voice ||
+      message.video
+  );
+  if (!hasContent) return false;
+  return !(message.text ?? '').trim().startsWith('/');
+}
+
 /**
  * Routes CRM updates to GigaCRM before node-telegram-bot-api dispatches them.
  * If GigaCRM is unavailable, a funnel /start falls back to the regular welcome
@@ -188,12 +205,21 @@ export function attachCrmBridge(
   bot: BridgeBot,
   bridge: CrmBridge,
   onForward?: (update: TelegramBot.Update) => boolean | void,
-  actions?: BridgeActions
+  actions?: BridgeActions,
+  forwardMessage?: (update: TelegramBot.Update) => boolean
 ): void {
   const processUpdate: UpdateProcessor = bot.processUpdate.bind(bot);
   bot.processUpdate = (update: TelegramBot.Update): void => {
     const managed = actions?.accepts(update) === true;
     if (!managed && !bridge.matches(update)) {
+      if (forwardMessage?.(update) === true) {
+        void bridge.forward(update).catch((error) => {
+          log.warn('CRM inbox message forward failed', {
+            updateId: update.update_id,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        });
+      }
       processUpdate(update);
       return;
     }

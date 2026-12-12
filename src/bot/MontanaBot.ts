@@ -8,7 +8,7 @@ import { DiscordRepository } from '../repositories/DiscordRepository';
 import { DiscordService } from '../services/DiscordService';
 import { MinecraftRepository } from '../repositories/MinecraftRepository';
 import { MinecraftService } from '../services/MinecraftService';
-import { attachCrmBridge, CrmBridge } from '../services/CrmBridge';
+import { attachCrmBridge, CrmBridge, isForwardablePrivateMessage } from '../services/CrmBridge';
 import { StreamMaterials } from '../services/StreamMaterials';
 import { MontaniumCampaign } from '../services/MontaniumCampaign';
 import { OFFER_END } from '../services/MontaniumCopy';
@@ -105,7 +105,10 @@ export class MontanaBot {
         this.bot,
         crmBridge,
         (update) => this.answerCrmUpdate(update),
-        this.campaign ?? undefined
+        this.campaign ?? undefined,
+        (update) =>
+          isForwardablePrivateMessage(update) &&
+          !this.pendingNicknameInput.has(update.message!.from!.id)
       );
       log.info('CRM funnel bridge enabled');
     }
