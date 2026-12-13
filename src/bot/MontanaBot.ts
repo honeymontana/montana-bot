@@ -398,13 +398,14 @@ export class MontanaBot {
   }
 
   /** The answer is personal, so only in a private chat. */
-  private async handleOld(msg: TelegramBot.Message): Promise<void> {
-    if (!this.oldOffer || msg.chat.type !== 'private' || !msg.from) return;
+  private async handleOld(msg: TelegramBot.Message, overrideUserId?: number): Promise<void> {
+    const userId = overrideUserId ?? msg.from?.id;
+    if (!this.oldOffer || msg.chat.type !== 'private' || !userId) return;
     try {
-      await this.oldOffer.handle(msg.chat.id, msg.from.id);
+      await this.oldOffer.handle(msg.chat.id, userId);
     } catch (error) {
       log.error('Failed to answer /old', {
-        userId: msg.from.id,
+        userId,
         error: error instanceof Error ? error.message : String(error),
       });
     }
@@ -478,7 +479,6 @@ export class MontanaBot {
         const referrerId = deepLinkParam.replace('ref_', '');
         await this.bot.sendMessage(chatId, `✅ Вы присоединились по реферальной ссылке!`);
         log.info('Referral link used', { userId, referrerId });
-        // Здесь можно добавить логику начисления бонусов
       }
 
       // Promo code (например: start=promo_summer)
@@ -519,61 +519,136 @@ export class MontanaBot {
       return;
     }
 
-    let welcomeMessage = `
-Добро пожаловать в Montana Helper Bot
-
-Я автоматически управляю доступом к чатам на основе вашей подписки в группе Montana.
-
-Доступные команды:
-/status - Проверить ваш статус подписки${config.discord.enabled ? '\n/discord - Подключить Discord' : ''}${config.minecraft.enabled ? '\n/minecraft - Доступ на Minecraft-сервер' : ''}
-
-Как это работает:
-1. Состоите в Montana - автоматически одобряется заявка на вступление в чат
-2. Выходите из Montana - автоматически удаляетесь из всех чатов
-3. Нет подписки - заявки отклоняются
-    `;
-
-    // Add subscription link if user doesn't have access
-    if (offerAvailable) {
-      welcomeMessage += `\n\nКупить подписку: ${config.telegram.subscriptionUrl}`;
-    }
-
+    const canJoinViaCallback = typeof this.campaign?.menuJoin === 'function' || Boolean(this.join);
     const menuButtons: TelegramBot.InlineKeyboardButton[][] = [];
+    let welcomeMessage: string;
 
-    if (config.minecraft.enabled) {
-      menuButtons.push([{ text: '⛏️ Minecraft-сервер', callback_data: 'mc_menu' }]);
-    }
+    if (isInMainGroup) {
+      welcomeMessage =
+        `Привет! Это бот Honey Montana 👋\n\n` +
+        `✅ Подписка на закрытый клуб Montanium активна — заявки в клубные чаты одобряются автоматически.\n\n` +
+        `Выбери нужный раздел:`;
 
-    if (config.discord.enabled) {
-      menuButtons.push([{ text: '🎮 Подключить Discord', callback_data: 'discord_link' }]);
+      menuButtons.push([{ text: '📊 Мои чаты и статус в клубе', callback_data: 'menu_status' }]);
+      if (config.discord.enabled) {
+        menuButtons.push([{ text: '🎮 Подключить Discord', callback_data: 'discord_link' }]);
+      }
+      if (config.minecraft.enabled) {
+        menuButtons.push([{ text: '⛏️ Minecraft-сервер', callback_data: 'mc_menu' }]);
+      }
+      if (this.campaign?.hasCourse) {
+        menuButtons.push([{ text: '🐍 Мини-курс по Python (3 урока)', callback_data: 'menu_course' }]);
+      }
+      if (this.materials) {
+        menuButtons.push([{ text: '📄 PDF с задачами и промптом', callback_data: 'menu_materials' }]);
+      }
+      if (this.oldOffer) {
+        menuButtons.push([{ text: '💎 Тариф «Навсегда» для участников', callback_data: 'menu_old' }]);
+      }
+    } else {
+      welcomeMessage =
+        `Привет! Это бот Honey Montana 👋\n\n` +
+        `Здесь можно забрать бесплатные материалы по программированию и управлять доступом к закрытому IT-клубу Montanium.\n\n` +
+        `Выбери, что тебе нужно:`;
+
+      if (this.campaign?.hasCourse) {
+        menuButtons.push([
+          { text: '🐍 Бесплатный мини-курс по Python (3 урока)', callback_data: 'menu_course' },
+        ]);
+      }
+      if (this.materials) {
+        menuButtons.push([
+          { text: '📄 Бесплатный PDF с задачами и промптом', callback_data: 'menu_materials' },
+        ]);
+      }
+      if (canJoinViaCallback) {
+        menuButtons.push([
+          { text: '🚀 Закрытый клуб Montanium — условия и вход', callback_data: 'menu_join' },
+        ]);
+      } else if (offerAvailable) {
+        menuButtons.push([
+          { text: '🚀 Закрытый клуб Montanium — условия и вход', url: config.telegram.subscriptionUrl },
+        ]);
+      }
+      if (this.oldOffer) {
+        menuButtons.push([
+          { text: '💎 Бывшим участникам клуба — спеццена', callback_data: 'menu_old' },
+        ]);
+      }
+      const clubExtras = [
+        'чаты',
+        ...(config.discord.enabled ? ['Discord'] : []),
+        ...(config.minecraft.enabled ? ['Minecraft'] : []),
+      ].join(' / ');
+      menuButtons.push([
+        { text: `🔑 Уже в клубе? (${clubExtras})`, callback_data: 'menu_club' },
+      ]);
     }
 
     await this.bot.sendMessage(
       chatId,
-      welcomeMessage.trim(),
+      welcomeMessage,
       menuButtons.length > 0 ? { reply_markup: { inline_keyboard: menuButtons } } : undefined
     );
   }
 
-  private async handleStatus(msg: TelegramBot.Message): Promise<void> {
+  private async handleClubMenu(chatId: number, userId: number): Promise<void> {
+    const { isInMainGroup } = await this.membershipService.checkMainGroupMembership(userId);
+    const offerAvailable = !isInMainGroup && (!this.campaign || Date.now() < OFFER_END);
+    const canJoinViaCallback = typeof this.campaign?.menuJoin === 'function' || Boolean(this.join);
+
+    const text = isInMainGroup
+      ? `🔑 Кабинет участника закрытого клуба Montanium\n\n` +
+        `✅ Платная подписка активна — заявки в дополнительные чаты клуба одобряются автоматически.\n\n` +
+        `Выбери нужное действие:`
+      : `🔑 Кабинет участника закрытого клуба Montanium\n\n` +
+        `Платная подписка на клуб: ❌ Нет активной подписки\n\n` +
+        `Этот раздел относится только к платному клубу Montanium и не связан с подпиской на бесплатные Telegram-каналы.`;
+
+    const buttons: TelegramBot.InlineKeyboardButton[][] = [
+      [{ text: '📊 Подробный статус и чаты клуба', callback_data: 'menu_status' }],
+    ];
+    if (config.discord.enabled) {
+      buttons.push([{ text: '🎮 Подключить Discord', callback_data: 'discord_link' }]);
+    }
+    if (config.minecraft.enabled) {
+      buttons.push([{ text: '⛏️ Minecraft-сервер', callback_data: 'mc_menu' }]);
+    }
+    if (!isInMainGroup) {
+      if (canJoinViaCallback) {
+        buttons.push([{ text: '🚀 Вступить в Montanium', callback_data: 'menu_join' }]);
+      } else if (offerAvailable) {
+        buttons.push([{ text: '🚀 Вступить в Montanium', url: config.telegram.subscriptionUrl }]);
+      }
+      if (this.oldOffer) {
+        buttons.push([{ text: '💎 Спеццена для бывших участников', callback_data: 'menu_old' }]);
+      }
+    }
+
+    await this.bot.sendMessage(chatId, text, {
+      reply_markup: { inline_keyboard: buttons },
+    });
+  }
+
+  private async handleStatus(msg: TelegramBot.Message, overrideUserId?: number): Promise<void> {
     const chatId = msg.chat.id;
-    const userId = msg.from?.id;
+    const userId = overrideUserId ?? msg.from?.id;
 
     if (!userId) return;
 
-    const { isInMainGroup, user } = await this.membershipService.checkMainGroupMembership(userId);
+    const { isInMainGroup } = await this.membershipService.checkMainGroupMembership(userId);
     const userGroups = await this.userRepo.getUserGroups(userId);
 
-    let statusMessage = `📊 Ваш статус:\n\n`;
-    statusMessage += `Основная группа: ${isInMainGroup ? '✅ Участник' : '❌ Не участник'}\n`;
+    let statusMessage = `📊 Статус в закрытом клубе Montanium:\n\n`;
+    statusMessage += `Платная подписка на клуб: ${isInMainGroup ? '✅ Активна (участник)' : '❌ Нет активной подписки'}\n`;
 
     if (userGroups.length > 0) {
-      statusMessage += `\nВаши группы:\n`;
+      statusMessage += `\nВаши клубные чаты:\n`;
       for (const group of userGroups) {
         statusMessage += `• ${group.title}\n`;
       }
     } else {
-      statusMessage += `\nВы не состоите в дополнительных группах.`;
+      statusMessage += `\nВы пока не состоите в дополнительных чатах клуба.`;
     }
 
     await this.bot.sendMessage(chatId, statusMessage);
@@ -1072,8 +1147,8 @@ export class MontanaBot {
 
 *Доступные команды:*
 
-🏠 /start - Начать работу с ботом
-📊 /status - Проверить статус подписки
+🏠 /start - Главное меню (материалы и клуб)
+📊 /status - Статус подписки на клуб Montanium
 📈 /mystats - Ваша персональная статистика
 ❓ /help - Показать эту справку`;
 
@@ -1107,12 +1182,12 @@ export class MontanaBot {
 
     helpMessage += `
 
-*Как это работает:*
-1️⃣ Состоите в Montana → автоматически одобряется заявка
-2️⃣ Выходите из Montana → удаляетесь из всех обычных групп
-3️⃣ Нет подписки → заявки отклоняются
+*Как работает доступ к клубным чатам:*
+1️⃣ Активна подписка на клуб Montanium → заявки в чаты одобряются автоматически
+2️⃣ Заканчивается подписка → доступ к клубным чатам закрывается
+3️⃣ Нет подписки на клуб → заявки в закрытые чаты отклоняются
 
-Возникли вопросы? Напишите администратору.
+Возникли вопросы? Просто напишите сообщение прямо в этот чат.
     `;
 
     await this.bot.sendMessage(chatId, helpMessage.trim(), { parse_mode: 'Markdown' });
@@ -1137,7 +1212,7 @@ export class MontanaBot {
         const escapedUsername = this.escapeMarkdown(user.username);
         statsMessage += `• Username: @${escapedUsername}\n`;
       }
-      statsMessage += `• Основная группа: ${isInMainGroup ? '✅ Участник' : '❌ Не участник'}\n`;
+      statsMessage += `• Закрытый клуб Montanium: ${isInMainGroup ? '✅ Активна (участник)' : '❌ Нет активной подписки'}\n`;
 
       if (userGroups.length > 0) {
         statsMessage += `\n📁 *Ваши группы (${userGroups.length}):*\n`;
@@ -1164,11 +1239,11 @@ export class MontanaBot {
           });
         }
       } else {
-        statsMessage += `\n📁 Вы пока не состоите в дополнительных группах.`;
+        statsMessage += `\n📁 Вы пока не состоите в дополнительных чатах клуба.`;
       }
 
       if (!isInMainGroup) {
-        statsMessage += `\n\n⚠️ *Внимание:* Для доступа к группам нужно быть участником основной группы Montana.`;
+        statsMessage += `\n\n⚠️ *Примечание:* Доступ к закрытым чатам открывается при активной подписке на клуб Montanium.`;
       }
 
       await this.bot.sendMessage(chatId, statsMessage.trim(), { parse_mode: 'Markdown' });
@@ -1257,10 +1332,10 @@ export class MontanaBot {
 
   private async setBotCommands(): Promise<void> {
     const commands: TelegramBot.BotCommand[] = [
-      { command: 'start', description: 'Начать работу с ботом' },
+      { command: 'start', description: 'Главное меню (материалы и клуб)' },
       ...(this.oldOffer ? [{ command: 'old', description: 'лояльные цены для олдов' }] : []),
       { command: 'help', description: 'Показать справку' },
-      { command: 'status', description: 'Проверить ваш статус подписки' },
+      { command: 'status', description: 'Статус подписки на клуб Montanium' },
       { command: 'mystats', description: 'Ваша персональная статистика' },
     ];
 
@@ -1465,7 +1540,7 @@ export class MontanaBot {
     if (!isInMainGroup) {
       await this.bot.sendMessage(
         chatId,
-        `Для привязки Discord необходимо быть участником Montana Telegram группы\n\nВступите в группу и попробуйте снова`
+        `Для привязки Discord нужна активная подписка на закрытый клуб Montanium.\n\nОформите доступ к клубу и попробуйте снова.`
       );
       return;
     }
@@ -1819,7 +1894,34 @@ export class MontanaBot {
       // Acknowledge the callback
       await this.bot.answerCallbackQuery(query.id);
 
-      if (data === 'discord_link') {
+      if (data === 'menu_status') {
+        await this.handleStatus(query.message as TelegramBot.Message, userId);
+      } else if (data === 'menu_club') {
+        await this.handleClubMenu(chatId, userId);
+      } else if (data === 'menu_join') {
+        if (query.message?.chat.type !== 'private' || chatId !== userId) return;
+        const name = [query.from.first_name, query.from.last_name].filter(Boolean).join(' ').trim() || null;
+        if (typeof this.campaign?.menuJoin === 'function') {
+          await this.campaign.menuJoin(userId, name);
+        } else if (this.join) {
+          await this.sendJoinLink(chatId);
+        } else {
+          await this.bot.sendMessage(chatId, `Вступить в закрытый клуб Montanium: ${config.telegram.subscriptionUrl}`);
+        }
+      } else if (data === 'menu_old') {
+        await this.handleOld(query.message as TelegramBot.Message, userId);
+      } else if (data === 'menu_materials') {
+        if (query.message?.chat.type !== 'private' || chatId !== userId) return;
+        if (typeof this.campaign?.direct === 'function') {
+          const name = [query.from.first_name, query.from.last_name].filter(Boolean).join(' ').trim() || null;
+          await this.campaign.direct(userId, name);
+        } else {
+          await this.sendMaterials(chatId);
+        }
+      } else if (data === 'menu_course') {
+        if (query.message?.chat.type !== 'private' || chatId !== userId) return;
+        await this.bot.sendMessage(chatId, 'Мини-курс пока недоступен. Попробуй чуть позже.');
+      } else if (data === 'discord_link') {
         // Привязать Discord
         await this.handleDiscord(query.message as TelegramBot.Message, 'привязать', userId);
       } else if (data === 'discord_relink') {

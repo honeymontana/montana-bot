@@ -57,9 +57,10 @@ it('welcomes an existing member without asking them to buy access', async () => 
   );
 });
 
-it('keeps the ordinary start help and campaign handling available', async () => {
+it('keeps the ordinary start menu and campaign handling available', async () => {
   const { helper, sendMessage, opt } = setup();
   await helper.handleStart(message('/start'));
-  expect(sendMessage.mock.calls[0]?.[1]).toContain('Я автоматически управляю доступом');
+  expect(sendMessage.mock.calls[0]?.[1]).toContain('Это бот Honey Montana');
+  expect(sendMessage.mock.calls[0]?.[1]).toContain('Выбери, что тебе нужно');
   expect(opt).toHaveBeenCalledWith(42, false);
 });

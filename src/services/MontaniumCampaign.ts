@@ -260,6 +260,16 @@ export class MontaniumCampaign implements BridgeActions {
       });
   }
 
+  get hasCourse(): boolean {
+    return Boolean(this.course);
+  }
+
+  private menuStartText(data: string | undefined): string | null {
+    if (data === 'menu_course' && this.course) return '/start eg_python_menu';
+    if (data === 'menu_materials') return '/start materials';
+    return null;
+  }
+
   accepts(update: TelegramBot.Update) {
     const input = verified(update);
     if (!input) return false;
@@ -267,11 +277,28 @@ export class MontaniumCampaign implements BridgeActions {
                         || (this.course && evergreenStart(input.text)))) {
       return true;
     }
+    if (input.data && this.menuStartText(input.data)) return true;
     const parts = input.data?.split(':');
     return (
       parts?.length === 3 && parts[0] === 'e' && UUID.test(parts[1]) &&
       this.ownsCallback(parts[2])
     );
+  }
+
+  prepare(update: TelegramBot.Update): TelegramBot.Update {
+    const callback = update.callback_query;
+    const text = callback ? this.menuStartText(callback.data) : null;
+    if (!callback?.message || !text || !verified(update)) return update;
+    return {
+      update_id: update.update_id,
+      message: {
+        message_id: callback.message.message_id,
+        date: Math.floor(this.now() / 1000),
+        chat: callback.message.chat,
+        from: callback.from,
+        text,
+      },
+    };
   }
 
   private ownsCallback(action: string) {
@@ -299,6 +326,7 @@ export class MontaniumCampaign implements BridgeActions {
       const result = bridgeAcknowledgement(reply, 'eg_python_start');
       const source = evergreenSource(result?.source_funnel);
       if (result && source) {
+        await this.opt(input.uid, false);
         if (result.watched_free_lesson) await this.repo.recordKnownSample(input.uid, new Date(this.now()));
         await this.course.start({ uid: input.uid, name: input.name, enrollment: result.enrollment_id,
           segment: legacySegment(result.segment), source, course: true });
@@ -381,6 +409,11 @@ export class MontaniumCampaign implements BridgeActions {
     segment: Segment = null
   ) {
     await this.pdf({ uid, name, enrollment, segment }, true, 'verify_direct');
+  }
+
+  async menuJoin(uid: number, name: string | null) {
+    const lead = await this.repo.known(uid);
+    await this.join(lead ?? { uid, name, enrollment: null, segment: null }, Boolean(lead));
   }
 
   async opt(uid: number, stop: boolean) {

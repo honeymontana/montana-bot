@@ -40,6 +40,7 @@ type BridgeBot = Pick<TelegramBot, 'processUpdate' | 'answerCallbackQuery'>;
 
 export interface BridgeActions {
   accepts(update: TelegramBot.Update): boolean;
+  prepare?(update: TelegramBot.Update): TelegramBot.Update;
   handle(update: TelegramBot.Update, reply: unknown): Promise<void>;
 }
 
@@ -225,12 +226,16 @@ export function attachCrmBridge(
     }
     // Local work for a CRM update (e.g. sending a file) must not wait for the CRM.
     const handledHere = !managed && onForward?.(update) === true;
+    const outbound = managed && actions?.prepare ? actions.prepare(update) : update;
     let reply: unknown;
-    const forwarded = managed ? bridge.forward(update, data => { reply = data; }) : bridge.forward(update);
+    const forwarded = managed ? bridge.forward(outbound, data => { reply = data; }) : bridge.forward(outbound);
     void forwarded
       .then(async (delivered) => {
         if (delivered) {
-          if (managed) await actions?.handle(update,reply);
+          if (update.callback_query && !outbound.callback_query) {
+            await Promise.resolve(bot.answerCallbackQuery(update.callback_query.id)).catch(() => {});
+          }
+          if (managed) await actions?.handle(outbound, reply);
           return;
         }
         if (update.callback_query) {
