@@ -570,11 +570,6 @@ export class MontanaBot {
           { text: '🚀 Закрытый клуб Montanium — условия и вход', url: config.telegram.subscriptionUrl },
         ]);
       }
-      if (this.oldOffer) {
-        menuButtons.push([
-          { text: '💎 Бывшим участникам клуба — спеццена', callback_data: 'menu_old' },
-        ]);
-      }
       const clubExtras = [
         'чаты',
         ...(config.discord.enabled ? ['Discord'] : []),
@@ -619,9 +614,6 @@ export class MontanaBot {
         buttons.push([{ text: '🚀 Вступить в Montanium', callback_data: 'menu_join' }]);
       } else if (offerAvailable) {
         buttons.push([{ text: '🚀 Вступить в Montanium', url: config.telegram.subscriptionUrl }]);
-      }
-      if (this.oldOffer) {
-        buttons.push([{ text: '💎 Спеццена для бывших участников', callback_data: 'menu_old' }]);
       }
     }
 
