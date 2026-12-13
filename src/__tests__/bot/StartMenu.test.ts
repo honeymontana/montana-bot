@@ -106,7 +106,6 @@ describe('General /start menu and club callbacks', () => {
       'menu_course',
       'menu_materials',
       'menu_join',
-      'menu_old',
       'menu_club',
     ]);
   });
@@ -141,6 +140,10 @@ describe('General /start menu and club callbacks', () => {
       expect.stringContaining('не связан с подпиской на бесплатные Telegram-каналы'),
       expect.any(Object)
     );
+    const clubMenuCallbacks = sendMessage.mock.calls.at(-1)?.[2]?.reply_markup?.inline_keyboard
+      ?.flat()
+      ?.map((b: TelegramBot.InlineKeyboardButton) => b.callback_data);
+    expect(clubMenuCallbacks).not.toContain('menu_old');
 
     await botInstance.handleCallbackQuery(callbackFromMenu('menu_old', 1251549166, 'ᶠᵃᵍ'));
     expect(oldHandle).toHaveBeenCalledWith(1251549166, 1251549166);
