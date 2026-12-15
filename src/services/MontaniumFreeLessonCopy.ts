@@ -1,7 +1,7 @@
 import { JANUARY_START, nameText, OFFER_END, Segment } from './MontaniumCopy';
 
 export const LESSON_ENTRY_SOURCES = [
-  'free_lesson', 'stream_live_emig', 'yt_python_base', 'from_qa_under18', 'eg_python',
+  'free_lesson', 'site_free_lesson', 'stream_live_emig', 'yt_python_base', 'from_qa_under18', 'eg_python',
 ] as const;
 export type LessonEntrySource = (typeof LESSON_ENTRY_SOURCES)[number];
 export type EvergreenSource = 'eg_python' | `eg_python_${string}`;

@@ -190,6 +190,15 @@ it('opens the free lesson through one survey message and copies it only after th
   );
 });
 
+it('accepts site_free_lesson from the Montanium landing page and opens the free lesson welcome', async () => {
+  const { campaign, bot } = setup(OFFER_END - 86_400_000, false, true);
+  const start = freeStart('site_free_lesson');
+  expect(campaign.accepts(start)).toBe(true);
+  await campaign.handle(start, lessonAck('free_lesson_start', { source_funnel: 'site_free_lesson' }));
+  expect(bot.sendMessage.mock.lastCall?.[2].reply_markup.inline_keyboard.map((row: { text: string }[]) => row[0].text))
+    .toEqual(['Смотреть урок бесплатно', 'Сразу зайти в Montanium']);
+});
+
 it.each([
   ['free_lesson_1', 'pdf_drip'], ['send_free_lesson_existing', 'existing_broadcast'],
 ])('uses the same asset for %s and keeps it outside the new funnel', async (action, source) => {
