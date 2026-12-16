@@ -44,6 +44,17 @@ export interface BridgeActions {
   handle(update: TelegramBot.Update, reply: unknown): Promise<void>;
 }
 
+export type CopyBundleResult =
+  | {
+      status: 'updated';
+      etag: string;
+      updatedAt?: string;
+      revisions: Record<string, number>;
+      scopes: Record<string, unknown>;
+    }
+  | { status: 'not_modified' }
+  | { status: 'error' };
+
 const START_COMMAND = /^\/start\s+(\S+)\s*$/;
 
 function prefixes(value: string): string[] {
@@ -134,6 +145,55 @@ export class CrmBridge {
       return data;
     } catch {
       return null;
+    }
+  }
+
+  async fetchCopyBundle(etag?: string): Promise<CopyBundleResult> {
+    const url = new URL(this.options.url);
+    url.pathname = url.pathname.replace(/\/$/, '') + '/montanium-copy';
+    try {
+      const headers: Record<string, string> = {
+        'X-Telegram-Bot-Api-Secret-Token': this.options.secret,
+      };
+      if (etag) headers['If-None-Match'] = etag;
+      const response = await this.http.get<{
+        etag?: string;
+        updated_at?: string;
+        revisions?: Record<string, number>;
+        scopes?: Record<string, unknown>;
+      }>(url.toString(), {
+        headers,
+        timeout: this.options.timeoutMs ?? 5000,
+        maxRedirects: 0,
+        validateStatus: () => true,
+      });
+      if (response.status === 304) {
+        return { status: 'not_modified' };
+      }
+      if (
+        response.status === 200 &&
+        response.data &&
+        typeof response.data.scopes === 'object' &&
+        response.data.scopes !== null
+      ) {
+        const headerEtag = response.headers?.etag ?? response.headers?.ETag;
+        const resolvedEtag =
+          typeof headerEtag === 'string' && headerEtag
+            ? headerEtag
+            : typeof response.data.etag === 'string'
+              ? response.data.etag
+              : '';
+        return {
+          status: 'updated',
+          etag: resolvedEtag,
+          updatedAt: response.data.updated_at,
+          revisions: response.data.revisions ?? {},
+          scopes: response.data.scopes,
+        };
+      }
+      return { status: 'error' };
+    } catch {
+      return { status: 'error' };
     }
   }
 

@@ -1,3 +1,4 @@
+import { copyStore } from './DynamicCopyStore';
 import { currentOfferCopy, LESSON_QUESTIONS } from './MontaniumFreeLessonCopy';
 import type { EvergreenSource } from './MontaniumFreeLessonCopy';
 
@@ -89,13 +90,29 @@ export const COURSE_LESSON_3_CAPTION = `Урок 3 из 3. Полная лест
 
 До 31 декабря вечный доступ стоит 4900р (с 1 января 9900р), 3 месяца стоят 2290р (дальше 2990р). Хочешь сначала увидеть мою подачу кода вживую: открой 8-минутный урок прямо из клуба.`;
 
+export function courseWelcome(): string {
+  return copyStore.egPython().welcome;
+}
+
+export function courseQuestions() {
+  return copyStore.egPython().questions;
+}
+
+export function courseLessonCopy(lesson: CourseLesson) {
+  return copyStore.egPython().lessons[String(lesson) as '1' | '2' | '3'];
+}
+
 export function courseLesson3Caption(now: number): string {
-  return currentOfferCopy(COURSE_LESSON_3_CAPTION, now);
+  return currentOfferCopy(copyStore.egPython().lesson_3_caption, now);
 }
 
 export const COURSE_FINAL_SUMMARY = `Обновляю видео третьего урока. Вот сам маршрут.
 
 Начни с синтаксиса и простых задач, затем собери игру в терминале. Освой Linux и командную строку, а потом разбери, как в Си устроена память. Задачи для практики есть в PDF.`;
+
+export function courseFinalSummary(): string {
+  return copyStore.egPython().final_summary;
+}
 
 export const SAMPLE_INVITE = `{{name}}, одно дело прочитать программу клуба в тексте, и совсем другое увидеть своими глазами, как именно объясняется код.
 
@@ -103,23 +120,29 @@ export const SAMPLE_INVITE = `{{name}}, одно дело прочитать п�
 
 Включай видео ниже и сам оцени плотность подачи, чтобы не покупать кота в мешке.`;
 
+export function sampleInvite(): string {
+  return copyStore.egPython().sample_invite;
+}
+
 export const SAMPLE_CAPTION =
   'Один из первых уроков курса по базе Python из Montanium (8 минут). Выложил как есть, чтобы сразу была понятна подача.';
+
+export function sampleCaption(): string {
+  return copyStore.egPython().sample_caption;
+}
+
+export function courseButtons() {
+  return copyStore.egPython().buttons;
+}
+
+export function courseTimings() {
+  return copyStore.egPython().timings;
+}
 
 export function courseCopy(text: string): string {
   return text.replace(/[✅📋▶🚀👇]\uFE0F?/gu, '').replace(/(?:,)?[ \t]+без воды/giu, '').trim();
 }
 
-const EVERGREEN_SAMPLE_PING = `Ну как тебе плотность разбора за эти 8 минут?
-
-Когда вместо заучивания магических команд понимаешь физику того, как данные реально лежат в памяти и выполняются в терминале, программирование складывается в чёткую систему.
-
-Внутри Montanium уже открыты 20+ таких уроков по базе Python (к концу декабря все 30), в 2027 году выходят Linux и Си, плюс работают живой Discord и вся библиотека моих гайдов за 2 года.
-
-До 31 декабря:
-3 месяца: 2290р (с 1 января 2990р)
-Навсегда: 4900р (с 1 января 9900р)`;
-
 export function evergreenSamplePing(now: number): string {
-  return currentOfferCopy(EVERGREEN_SAMPLE_PING, now);
+  return currentOfferCopy(copyStore.egPython().sample_ping, now);
 }

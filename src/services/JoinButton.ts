@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import TelegramBot from 'node-telegram-bot-api';
 import { log } from '../utils/logger';
+import { copyStore } from './DynamicCopyStore';
 
 /**
  * The "Вступить в Montanium" button that GigaCRM can count.
@@ -64,9 +65,12 @@ export class JoinButton {
     if (last !== undefined && now - last < REPEAT_WINDOW_MS) return false;
     this.lastSent.set(chatId, now);
 
+    const buttonText = copyStore.hasRemote('montanium-advent')
+      ? copyStore.advent().buttons.payment
+      : JOIN_BUTTON_TEXT;
     await this.bot.sendMessage(chatId, this.text(), {
       disable_web_page_preview: true,
-      reply_markup: { inline_keyboard: [[{ text: JOIN_BUTTON_TEXT, url: this.settings.url }]] },
+      reply_markup: { inline_keyboard: [[{ text: buttonText, url: this.settings.url }]] },
     });
     log.info('Montanium join link sent', { chatId });
     return true;
@@ -84,6 +88,9 @@ export class JoinButton {
           error: error instanceof Error ? error.message : String(error),
         });
       }
+    }
+    if (copyStore.hasRemote('montanium-advent')) {
+      return copyStore.advent().join;
     }
     return JOIN_DEFAULT_TEXT;
   }

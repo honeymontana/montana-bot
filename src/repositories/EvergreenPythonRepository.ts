@@ -1,10 +1,11 @@
 import { pool, withTransaction } from '../database/connection';
+import { courseTimings } from '../services/EvergreenPythonCopy';
 import type { CourseLesson } from '../services/EvergreenPythonCopy';
 import type { EvergreenSource, LessonReceipt } from '../services/MontaniumFreeLessonCopy';
 import type { Lead } from './MontaniumRepository';
 
 const minute = 60_000;
-const day = 24 * 60 * minute;
+const hour = 60 * minute;
 type CourseAction = 'announce' | 'reminder' | 'reminder_24h' | 'waiting' | 'finish';
 
 export type CourseLead = Lead & { enrollment: string; source: EvergreenSource; course: true };
@@ -29,7 +30,7 @@ function nextAfter(lesson: CourseLesson): CourseAction {
 }
 
 function afterVideo(at: Date, _lesson: CourseLesson): Date {
-  return new Date(at.getTime() + 25 * minute);
+  return new Date(at.getTime() + courseTimings().after_video_minutes * minute);
 }
 
 export class EvergreenPythonRepository {
@@ -43,6 +44,7 @@ export class EvergreenPythonRepository {
   }
 
   async open(lead: CourseLead, at: Date, member = false) {
+    const firstReminder = courseTimings().lesson1_reminder_minutes * minute;
     const { rowCount } = await pool.query(
       `INSERT INTO montanium_eg_python_runs
         (enrollment_id,telegram_id,segment,name,source_funnel,opened,next_action,due_at)
@@ -51,7 +53,7 @@ export class EvergreenPythonRepository {
        SET opened=3,next_action=NULL,due_at=NULL,version=montanium_eg_python_runs.version+1
        WHERE $9::boolean AND montanium_eg_python_runs.telegram_id=$2`,
       [lead.enrollment, lead.uid, lead.segment, lead.name, lead.source, member ? 3 : 1,
-        member ? null : 'reminder', member ? null : new Date(at.getTime() + 10 * minute), member]
+        member ? null : 'reminder', member ? null : new Date(at.getTime() + firstReminder), member]
     );
     return rowCount === 1;
   }
@@ -86,6 +88,7 @@ export class EvergreenPythonRepository {
 
   /** Claim and advance the timer only if a video click has not replaced it. */
   async advance(job: CourseDue, at: Date) {
+    const timings = courseTimings();
     const announcing = job.action === 'announce';
     const done = job.action === 'finish';
     const opened = announcing ? job.opened + 1 : job.opened;
@@ -96,16 +99,19 @@ export class EvergreenPythonRepository {
       dueAt = null;
     } else if (announcing) {
       next = 'reminder';
-      dueAt = new Date(at.getTime() + (opened === 3 ? 15 : 10) * minute);
+      const reminderMins = opened === 3 ? timings.lesson3_reminder_minutes : timings.lesson2_reminder_minutes;
+      dueAt = new Date(at.getTime() + reminderMins * minute);
     } else if (job.action === 'reminder' && job.opened < 3) {
       next = 'reminder_24h';
-      dueAt = new Date(at.getTime() + day);
+      dueAt = new Date(at.getTime() + timings.next_day_reminder_hours * hour);
     } else if (job.action === 'reminder_24h') {
       next = 'waiting';
       dueAt = null;
     } else {
       next = nextAfter(job.opened);
-      dueAt = new Date(at.getTime() + (job.opened === 3 ? 120 : 30) * minute);
+      const unwatchedMins =
+        job.opened === 3 ? timings.unwatched_advance_3_minutes : timings.unwatched_advance_12_minutes;
+      dueAt = new Date(at.getTime() + unwatchedMins * minute);
     }
     const { rowCount } = await pool.query(
       `UPDATE montanium_eg_python_runs

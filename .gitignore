@@ -35,3 +35,5 @@ coverage/
 # Docker volumes
 postgres-data/
 redis-data/
+# Dynamic CRM funnel copy cache
+data/crm-copy-cache.json*

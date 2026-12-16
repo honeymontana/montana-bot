@@ -1,8 +1,8 @@
 import type { PoolClient } from 'pg';
 import { pool, withTransaction } from '../database/connection';
+import { copyStore } from '../services/DynamicCopyStore';
 
 const DAY = 24 * 60 * 60_000;
-const followupDays = [1, 3, 6] as const;
 const reservationTimeout = 10 * 60_000;
 
 export interface WorkQaJob {
@@ -142,7 +142,7 @@ export class WorkQaRepository {
   }
 
   async confirmed(job: WorkQaJob, reservedAt: Date, sentAt: Date, messageId: number) {
-    const followup = followupDays[job.step];
+    const followup = copyStore.workQa().timings.followup_days[job.step];
     const delay = followup === undefined ? null : followup * DAY;
     await pool.query(
       `UPDATE montanium_work_qa

@@ -1,4 +1,5 @@
 import TelegramBot from 'node-telegram-bot-api';
+import { copyStore } from './DynamicCopyStore';
 
 type ChannelBot = Pick<TelegramBot, 'getMe' | 'getChatMember' | 'sendMessage'>;
 type Membership = 'inside' | 'outside' | 'unknown';
@@ -65,17 +66,15 @@ export class PublicChannelGate {
       }
     }
     if (status === 'inside') return true;
-    const button = item === 'PDF мини-курса' ? 'Я подписался, открыть PDF'
-      : item === 'урок' || item === 'урок 1' ? `Я подписался, открыть ${item}`
-      : 'Я подписался, открыть материал';
-    const text =
-      status === 'outside'
-        ? 'Финальный клик перед выдачей: подпишись на мой основной Telegram-канал про разработку и ИИ, после этого жми кнопку проверки ниже.'
-        : 'Пока не получилось проверить подписку. Попробуй ещё раз через минуту.';
+    const gate = copyStore.common().gate;
+    const button = item === 'PDF мини-курса' ? gate.verify_pdf_button
+      : item === 'урок' || item === 'урок 1' ? gate.verify_lesson_template.replace('{{item}}', item)
+      : gate.verify_default_button;
+    const text = status === 'outside' ? gate.outside_text : gate.unknown_text;
     await this.bot.sendMessage(uid, text, {
       reply_markup: {
         inline_keyboard: [
-          [{ text: 'Подписаться на канал', url: this.url }],
+          [{ text: gate.subscribe_button, url: this.url }],
           [{ text: button, callback_data: retry }],
         ],
       },

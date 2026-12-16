@@ -6,7 +6,8 @@
  * database side.
  */
 
-import { JANUARY_FOREVER_PRICE, OFFER_END, januaryOfferText } from './MontaniumCopy';
+import { copyStore } from './DynamicCopyStore';
+import { januaryForeverPrice, januaryOfferText, offerEnd } from './MontaniumCopy';
 
 /** One row of Tribute GET /api/v1/subscribers: access that is still valid. */
 export interface TributeRecord {
@@ -257,18 +258,21 @@ function rub(amount: number): string {
   return `${amount}р`;
 }
 
+function activeOldOffer() {
+  return copyStore.common().old_offer;
+}
+
 function foreverClosed(rules: OldOfferRules, now: Date): boolean {
-  return now.getTime() >= OFFER_END || now > rules.foreverDeadline;
+  return now.getTime() >= offerEnd() || now > rules.foreverDeadline;
 }
 
 function publicPrices(rules: OldOfferRules): { text: string; price: number } {
+  const prices = activeOldOffer().prices;
   return {
-    text: `3 месяца за 2290р или навсегда за ${rub(PRICE.publicForever)} до ${moscowDay(rules.foreverDeadline)}. с 1 января навсегда будет стоить ${JANUARY_FOREVER_PRICE}`,
-    price: PRICE.publicForever,
+    text: `3 месяца за 2290р или навсегда за ${rub(prices.publicForever)} до ${moscowDay(rules.foreverDeadline)}. с 1 января навсегда будет стоить ${januaryForeverPrice()}`,
+    price: prices.publicForever,
   };
 }
-
-const JOIN_BUTTON = 'Зайти в Montanium';
 
 export function render(
   decision: OldDecision,
@@ -276,6 +280,8 @@ export function render(
   rules: OldOfferRules,
   now: Date
 ): OldMessage {
+  const cfg = activeOldOffer();
+  const prices = cfg.prices;
   switch (decision.case) {
     case 'old': {
       const history =
@@ -290,22 +296,25 @@ export function render(
           'сейчас у Montanium жёсткий камбэк: весь декабрь адвент, первый модуль курса Python с нуля уже открыт, дальше новый урок почти каждый день',
           'плюс стримы два раза в неделю, чат и камбэк дискорда',
           'впереди много интересного, и я хочу, чтобы ты снова был со мной',
-          `поэтому специально для тебя: Montanium навсегда за ${rub(PRICE.old)} вместо ${rub(PRICE.publicForever)}`,
+          `поэтому специально для тебя: Montanium навсегда за ${rub(prices.old)} вместо ${rub(prices.publicForever)}`,
           'платишь один раз, и доступ остаётся навсегда, без продлений',
           'такой цены больше не будет никогда, реально',
           `действует до ${moscowDay(rules.oldDeadline)} включительно`,
         ].join('\n\n'),
-        button: { text: `Забрать навсегда за ${rub(PRICE.old)}`, url: links.old },
-        price: PRICE.old,
+        button: {
+          text: cfg.old_button_template.replace('{{price}}', rub(prices.old)),
+          url: links.old,
+        },
+        price: prices.old,
       };
     }
     case 'old_ended': {
       if (foreverClosed(rules, now)) return { text: januaryOfferText(now.getTime()), price: null };
-      const prices = publicPrices(rules);
+      const pub = publicPrices(rules);
       return {
-        text: `оффер для олдов закончился ${moscowDay(rules.oldDeadline)}(\n\nно зайти можно и сейчас: ${prices.text}`,
-        button: { text: JOIN_BUTTON, url: links.public },
-        price: prices.price,
+        text: `оффер для олдов закончился ${moscowDay(rules.oldDeadline)}(\n\nно зайти можно и сейчас: ${pub.text}`,
+        button: { text: cfg.join_button, url: links.public },
+        price: pub.price,
       };
     }
     case 'monthly_long': {
@@ -313,26 +322,32 @@ export function render(
       return {
         text: [
           `йоу, вижу, ты со мной уже ${months} ${monthsWord(months)}, это уважение))`,
-          `чем дольше ты со мной, тем дешевле навсегда, и для тебя это ${rub(PRICE.loyal)} вместо ${rub(PRICE.publicForever)}`,
+          `чем дольше ты со мной, тем дешевле навсегда, и для тебя это ${rub(prices.loyal)} вместо ${rub(prices.publicForever)}`,
           'платишь один раз, и доступ остаётся навсегда, без продлений',
           'после оплаты отключи месячную в Tribute, чтобы она больше не списывалась',
           `действует до ${moscowDay(rules.foreverDeadline)}`,
         ].join('\n\n'),
-        button: { text: `Навсегда за ${rub(PRICE.loyal)}`, url: links.loyal },
-        price: PRICE.loyal,
+        button: {
+          text: cfg.loyal_button_template.replace('{{price}}', rub(prices.loyal)),
+          url: links.loyal,
+        },
+        price: prices.loyal,
       };
     }
     case 'monthly_recent':
       return {
         text: [
           'йоу, рад, что ты со мной))',
-          `чем дольше ты со мной, тем дешевле навсегда, и для тебя это ${rub(PRICE.loyalRecent)} вместо ${rub(PRICE.publicForever)}`,
+          `чем дольше ты со мной, тем дешевле навсегда, и для тебя это ${rub(prices.loyalRecent)} вместо ${rub(prices.publicForever)}`,
           'платишь один раз, и доступ остаётся навсегда, без продлений',
           'после оплаты отключи месячную в Tribute, чтобы она больше не списывалась',
           `действует до ${moscowDay(rules.foreverDeadline)}`,
         ].join('\n\n'),
-        button: { text: `Навсегда за ${rub(PRICE.loyalRecent)}`, url: links.loyalRecent },
-        price: PRICE.loyalRecent,
+        button: {
+          text: cfg.loyal_button_template.replace('{{price}}', rub(prices.loyalRecent)),
+          url: links.loyalRecent,
+        },
+        price: prices.loyalRecent,
       };
     case 'monthly_ended':
       return {
@@ -359,27 +374,31 @@ export function render(
     }
     case 'inside':
       return {
-        text: 'ты уже внутри, у тебя всё открыто))\n\nдокупать ничего не нужно, enjoy',
+        text: cfg.inside_text,
         price: null,
       };
     case 'not_found': {
       if (foreverClosed(rules, now)) return { text: januaryOfferText(now.getTime()), price: null };
-      const prices = publicPrices(rules);
+      const pub = publicPrices(rules);
       return {
-        text: `этот оффер для тех, кто уже был со мной, а тебя я среди них не нашёл(\n\nно заходи и так: ${prices.text}`,
-        button: { text: JOIN_BUTTON, url: links.public },
-        price: prices.price,
+        text: `этот оффер для тех, кто уже был со мной, а тебя я среди них не нашёл(\n\nно заходи и так: ${pub.text}`,
+        button: { text: cfg.join_button, url: links.public },
+        price: pub.price,
       };
     }
     case 'error':
       return {
-        text: 'не получилось проверить твою подписку, попробуй через пару минут',
+        text: cfg.error_text,
         price: null,
       };
   }
 }
 
 export const REMINDER_BUTTON = 'Открыть подписку';
+
+export function reminderButtonText(): string {
+  return activeOldOffer().reminder_button || REMINDER_BUTTON;
+}
 
 /** Sent before a yearly or halfyearly renewal: access is forever now. */
 export function reminderText(period: string, expireAt: Date): string {

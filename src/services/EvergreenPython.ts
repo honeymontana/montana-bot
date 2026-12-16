@@ -2,13 +2,14 @@ import type TelegramBot from 'node-telegram-bot-api';
 import { log } from '../utils/logger';
 import { EvergreenPythonRepository } from '../repositories/EvergreenPythonRepository';
 import type { CourseDue, CourseLead } from '../repositories/EvergreenPythonRepository';
-import { nameText, OFFER_END } from './MontaniumCopy';
+import { nameText, offerEnd } from './MontaniumCopy';
 import {
-  COURSE_FINAL_SUMMARY,
-  COURSE_LESSONS,
-  COURSE_QUESTIONS,
-  COURSE_WELCOME,
+  courseButtons,
+  courseFinalSummary,
   courseLesson3Caption,
+  courseLessonCopy,
+  courseQuestions,
+  courseWelcome,
 } from './EvergreenPythonCopy';
 import type { CourseLesson } from './EvergreenPythonCopy';
 import type { LessonReceipt } from './MontaniumFreeLessonCopy';
@@ -34,18 +35,27 @@ function button(lead: CourseLead, text: string, action: string): TelegramBot.Inl
 }
 
 function watch(lead: CourseLead, lesson: CourseLesson) {
-  return button(lead, `Смотреть урок ${lesson}`, `eg_watch${lesson}`);
+  return button(
+    lead,
+    courseButtons().watch_template.replace('{{lesson}}', String(lesson)),
+    `eg_watch${lesson}`
+  );
 }
 
 function nextPart(lead: CourseLead, nextLesson: CourseLesson) {
-  return button(lead, `Следующая часть (урок ${nextLesson}) →`, `eg_watch${nextLesson}`);
+  return button(
+    lead,
+    courseButtons().next_part_template.replace('{{lesson}}', String(nextLesson)),
+    `eg_watch${nextLesson}`
+  );
 }
 
 function lesson3Buttons(lead: CourseLead): TelegramBot.InlineKeyboardButton[][] {
+  const buttons = courseButtons();
   return [
-    [button(lead, 'Забрать PDF с задачами и промптом', 'give_pdf_bonus')],
-    [button(lead, 'Смотреть урок из Montanium (8 мин)', 'eg_watch_sample')],
-    [button(lead, 'Вступить в Montanium', 'join')],
+    [button(lead, buttons.pdf, 'give_pdf_bonus')],
+    [button(lead, buttons.sample, 'eg_watch_sample')],
+    [button(lead, buttons.join, 'join')],
   ];
 }
 
@@ -66,8 +76,8 @@ export class EvergreenPython {
       return;
     }
     if (await this.sendResume(lead)) return;
-    await this.bot.sendMessage(lead.uid, nameText(COURSE_WELCOME, lead.name), {
-      reply_markup: { inline_keyboard: [[button(lead, 'Начать мини-курс', 'eg_begin')]] },
+    await this.bot.sendMessage(lead.uid, nameText(courseWelcome(), lead.name), {
+      reply_markup: { inline_keyboard: [[button(lead, courseButtons().begin, 'eg_begin')]] },
     });
   }
 
@@ -75,7 +85,7 @@ export class EvergreenPython {
     await this.hooks.stop(lead.uid, 'access');
     await this.repo.open(lead, new Date(this.now()), true);
     if (showKeyboard) {
-      await this.bot.sendMessage(lead.uid, 'У тебя уже есть доступ к Montanium. Открывай любой урок.', {
+      await this.bot.sendMessage(lead.uid, courseButtons().already_member, {
         reply_markup: { inline_keyboard: ([1, 2, 3] as const).map(lesson => [watch(lead, lesson)]) },
       });
     }
@@ -88,7 +98,7 @@ export class EvergreenPython {
     if (run.opened === 3 && await this.hooks.access(lead.uid) === 'outside') {
       keyboard.push(...lesson3Buttons(lead));
     }
-    await this.bot.sendMessage(lead.uid, 'Мини-курс уже открыт. Продолжай с последнего урока.', {
+    await this.bot.sendMessage(lead.uid, courseButtons().resume, {
       reply_markup: { inline_keyboard: keyboard },
     });
     return true;
@@ -102,17 +112,17 @@ export class EvergreenPython {
     if (await this.sendResume(lead)) return;
     const question = !lead.segment ? 'segment' : !experience ? 'experience' : null;
     if (question) {
-      const step = COURSE_QUESTIONS[question];
+      const step = courseQuestions()[question];
       await this.edit(lead, messageId, step.text, step.options.map(([value, label]) => [
         button(lead, label, `eg_${question}.${value}`),
       ]));
       return;
     }
-    if (!verifying) await this.edit(lead, messageId, 'Ответы записаны.', []);
+    if (!verifying) await this.edit(lead, messageId, courseButtons().answers_saved, []);
     const retry = button(lead, '', 'eg_verify').callback_data!;
     if (!(await this.gate.allow(lead.uid, retry, 'урок 1'))) return;
     if (await this.repo.open(lead, new Date(this.now()))) await this.announce(lead, 1, 'announcement');
-    if (verifying) await this.edit(lead, messageId, 'Первый урок открыт.', []);
+    if (verifying) await this.edit(lead, messageId, courseButtons().first_lesson_opened, []);
   }
 
   private async edit(lead: CourseLead, messageId: number, text: string, keyboard: TelegramBot.InlineKeyboardButton[][]) {
@@ -127,7 +137,7 @@ export class EvergreenPython {
   }
 
   private async announce(lead: CourseLead, lesson: CourseLesson, kind: AnnounceKind) {
-    const copy = COURSE_LESSONS[lesson];
+    const copy = courseLessonCopy(lesson);
     await this.bot.sendMessage(lead.uid, copy[kind], {
       reply_markup: { inline_keyboard: [[watch(lead, lesson)]] },
     });
@@ -138,6 +148,7 @@ export class EvergreenPython {
     if (access === 'inside') await this.openForMember(lead, false);
     const claimed = await this.repo.claimVideo(lead, lesson, new Date(this.now()));
     if (claimed.kind === 'unavailable') return;
+    const buttons = courseButtons();
     if (claimed.kind === 'already') {
       const next = lesson < 3
         ? { reply_markup: { inline_keyboard: [[nextPart(lead, (lesson + 1) as CourseLesson)]] } }
@@ -145,20 +156,20 @@ export class EvergreenPython {
       await this.bot.sendMessage(
         lead.uid,
         lesson < 3
-          ? 'Этот урок уже запрошен. Проверь сообщения выше или открывай следующую часть.'
-          : 'Этот урок уже запрошен. Проверь сообщения выше.',
+          ? buttons.already_requested_next
+          : buttons.already_requested_final,
         next,
       );
       return;
     }
-    const source = lesson === 3 && this.now() >= OFFER_END ? this.media.ids[3] : this.media.ids[lesson - 1];
+    const source = lesson === 3 && this.now() >= offerEnd() ? this.media.ids[3] : this.media.ids[lesson - 1];
     const outsideLesson3 = access === 'outside' && lesson === 3;
     const options = lesson < 3
       ? { reply_markup: { inline_keyboard: [[nextPart(lead, (lesson + 1) as CourseLesson)]] } }
       : outsideLesson3
         ? { reply_markup: { inline_keyboard: lesson3Buttons(lead) } }
         : access === 'unknown' && lesson === 3
-          ? { reply_markup: { inline_keyboard: [[button(lead, 'Забрать PDF с задачами и промптом', 'give_pdf_bonus')]] } }
+          ? { reply_markup: { inline_keyboard: [[button(lead, buttons.pdf, 'give_pdf_bonus')]] } }
           : {};
     const caption = outsideLesson3 ? courseLesson3Caption(this.now()) : `Урок ${lesson} из 3`;
     try {
@@ -166,7 +177,7 @@ export class EvergreenPython {
         ? await this.bot.copyMessage(lead.uid, this.media.chatId, source, {
           caption, protect_content: true, ...options,
         })
-        : await this.bot.sendMessage(lead.uid, COURSE_FINAL_SUMMARY, options);
+        : await this.bot.sendMessage(lead.uid, courseFinalSummary(), options);
       await this.repo.delivered(lead, lesson, claimed.version, sent.message_id, new Date(this.now()), Boolean(source));
     } catch (error) {
       const code = (error as { response?: { body?: { error_code?: number } } }).response?.body?.error_code;
