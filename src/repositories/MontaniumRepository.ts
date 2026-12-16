@@ -1,13 +1,16 @@
 import type { PoolClient } from 'pg';
 import { pool, withTransaction } from '../database/connection';
+import { courseTimings } from '../services/EvergreenPythonCopy';
 import type { Segment, Touch } from '../services/MontaniumCopy';
-import { endsAt, evergreenTouch, OFFER_END } from '../services/MontaniumCopy';
+import { adventTimings, endsAt, evergreenTouch, offerEnd } from '../services/MontaniumCopy';
+import { freeLessonTimings } from '../services/MontaniumFreeLessonCopy';
 import type { LessonFollowup, LessonReceipt, LessonSource } from '../services/MontaniumFreeLessonCopy';
 import { cancelWorkQa } from './WorkQaRepository';
 
+const MINUTE = 60_000;
 export const HOUR = 60 * 60 * 1000;
 export const DAY = 24 * HOUR;
-export const LESSON_PING_DELAY = 15 * 60_000;
+export const LESSON_PING_DELAY = 15 * MINUTE;
 export const pdfSchedule: ReadonlyArray<[Touch, number]> = [
   ['D1', DAY],
   ['D2', 3 * DAY],
@@ -18,22 +21,63 @@ export const joinSchedule: ReadonlyArray<[Touch, number]> = [
   ['J1', 3 * HOUR],
   ['J2', DAY],
 ];
-const freeLessonSchedule: ReadonlyArray<[Touch, number]> = [
-  ['FL0', LESSON_PING_DELAY], ['FL1', DAY], ['FL2', 3 * DAY], ['FL3', 5 * DAY],
-];
-const pdfTouches = pdfSchedule.map(([touch]) => touch);
-const freeTouches = freeLessonSchedule.map(([touch]) => touch);
-const courseSchedule: ReadonlyArray<[Touch, number]> = [
-  ['EGD1', DAY], ['EGD3', 3 * DAY], ['EGD5', 5 * DAY],
-];
-const courseTouches: Touch[] = ['EG0', ...courseSchedule.map(([touch]) => touch), 'EGL12'];
+const pdfTouches: Touch[] = ['D1', 'D2', 'D3', 'D4'];
+const freeTouches: Touch[] = ['FL0', 'FL1', 'FL2', 'FL3'];
+const courseTouches: Touch[] = ['EG0', 'EGD1', 'EGD3', 'EGD5', 'EGL12'];
 const otherSeries = [...pdfTouches, ...freeTouches];
-const coursePingDelay = 12 * 60_000;
-const anchors = {
-  pdf: { column: 'pdf_at', schedule: pdfSchedule },
-  join: { column: 'join_at', schedule: joinSchedule },
-  lesson: { column: 'lesson_at', schedule: [['L1', 2 * HOUR]] as const },
-};
+
+function activePdfSchedule(): ReadonlyArray<[Touch, number]> {
+  const t = adventTimings();
+  return [
+    ['D1', t.d1_hours * HOUR],
+    ['D2', t.d2_hours * HOUR],
+    ['D3', t.d3_hours * HOUR],
+    ['D4', t.d4_hours * HOUR],
+  ];
+}
+
+function activeJoinSchedule(): ReadonlyArray<[Touch, number]> {
+  const t = adventTimings();
+  return [
+    ['J1', t.j1_hours * HOUR],
+    ['J2', t.j2_hours * HOUR],
+  ];
+}
+
+function activeLessonSchedule(): ReadonlyArray<[Touch, number]> {
+  return [['L1', adventTimings().l1_hours * HOUR]];
+}
+
+function activeFreeLessonSchedule(): ReadonlyArray<[Touch, number]> {
+  const t = freeLessonTimings();
+  return [
+    ['FL0', t.fl0_minutes * MINUTE],
+    ['FL1', t.fl1_hours * HOUR],
+    ['FL2', t.fl2_hours * HOUR],
+    ['FL3', t.fl3_hours * HOUR],
+  ];
+}
+
+function activeCourseSchedule(): ReadonlyArray<[Touch, number]> {
+  const t = courseTimings();
+  return [
+    ['EGD1', t.egd1_hours * HOUR],
+    ['EGD3', t.egd3_hours * HOUR],
+    ['EGD5', t.egd5_hours * HOUR],
+  ];
+}
+
+const anchorColumns = {
+  pdf: 'pdf_at',
+  join: 'join_at',
+  lesson: 'lesson_at',
+} as const;
+
+function anchorSchedule(event: keyof typeof anchorColumns): ReadonlyArray<[Touch, number]> {
+  if (event === 'pdf') return activePdfSchedule();
+  if (event === 'join') return activeJoinSchedule();
+  return activeLessonSchedule();
+}
 
 export interface Lead {
   uid: number;
@@ -93,8 +137,9 @@ export class MontaniumRepository {
     private readonly workQa = false
   ) {}
 
-  async anchor(lead: Lead, event: keyof typeof anchors, at: Date) {
-    const { column, schedule } = anchors[event];
+  async anchor(lead: Lead, event: keyof typeof anchorColumns, at: Date) {
+    const column = anchorColumns[event];
+    const schedule = anchorSchedule(event);
     await withTransaction(async (db) => {
       await saveLead(db, lead);
       if (event === 'join') {
@@ -220,11 +265,13 @@ export class MontaniumRepository {
       );
       if (!first.rowCount || followup === 'none') return;
       if (followup === 'ping') {
-        await queue(db, lead.uid, 'L15', new Date(at.getTime() + LESSON_PING_DELAY), this.evergreen, lead);
+        const l15Delay = freeLessonTimings().l15_minutes * MINUTE;
+        await queue(db, lead.uid, 'L15', new Date(at.getTime() + l15Delay), this.evergreen, lead);
       } else if (followup === 'eg_ping') {
-        await queue(db, lead.uid, 'EGL12', new Date(at.getTime() + coursePingDelay), this.evergreen, lead);
+        const egPingDelay = courseTimings().egl12_minutes * MINUTE;
+        await queue(db, lead.uid, 'EGL12', new Date(at.getTime() + egPingDelay), this.evergreen, lead);
       } else if (!(await hasSeries(db, lead.uid, [...pdfTouches, ...courseTouches]))) {
-        for (const [touch, delay] of freeLessonSchedule) {
+        for (const [touch, delay] of activeFreeLessonSchedule()) {
           await queue(db, lead.uid, touch, new Date(at.getTime() + delay), this.evergreen, lead);
         }
       }
@@ -335,7 +382,7 @@ export class MontaniumRepository {
       WHERE status='pending' AND ($1::timestamptz >= $2 AND
         (touch='L1' OR NOT $5::boolean AND touch IN ('D1','D2','D3','D4','J1','J2'))
         OR touch='B1' AND $1 >= $3 OR touch='B2' AND $1 >= $4)`,
-      [at, new Date(OFFER_END), new Date(endsAt('B1')), new Date(endsAt('B2')), this.evergreen]
+      [at, new Date(offerEnd()), new Date(endsAt('B1')), new Date(endsAt('B2')), this.evergreen]
     );
   }
 
@@ -479,7 +526,7 @@ export class MontaniumRepository {
       }
       await db.query('SELECT telegram_id FROM montanium_v10_people WHERE telegram_id=$1 FOR UPDATE', [job.uid]);
       if (!(await finish(db)).rowCount) return;
-      for (const [touch, delay] of courseSchedule) {
+      for (const [touch, delay] of activeCourseSchedule()) {
         await queue(db, job.uid, touch, new Date(at.getTime() + delay), this.evergreen, job);
       }
     });

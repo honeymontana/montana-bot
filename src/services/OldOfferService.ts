@@ -10,7 +10,7 @@ import {
   OldDecision,
   OldOfferLinks,
   OldOfferRules,
-  REMINDER_BUTTON,
+  reminderButtonText,
   reminderText,
   render,
   TributeRecord,
@@ -276,7 +276,7 @@ export class OldOfferService {
     try {
       await this.bot.sendMessage(record.telegramUserId, reminderText(record.period, expireAt), {
         disable_web_page_preview: true,
-        reply_markup: { inline_keyboard: [[{ text: REMINDER_BUTTON, url: record.link }]] },
+        reply_markup: { inline_keyboard: [[{ text: reminderButtonText(), url: record.link }]] },
       });
       log.info('Forever renewal reminder sent', { userId: record.telegramUserId });
       return 'sent';

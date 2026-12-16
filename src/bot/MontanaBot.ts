@@ -9,9 +9,10 @@ import { DiscordService } from '../services/DiscordService';
 import { MinecraftRepository } from '../repositories/MinecraftRepository';
 import { MinecraftService } from '../services/MinecraftService';
 import { attachCrmBridge, CrmBridge, isForwardablePrivateMessage } from '../services/CrmBridge';
+import { copyStore } from '../services/DynamicCopyStore';
 import { StreamMaterials } from '../services/StreamMaterials';
 import { MontaniumCampaign } from '../services/MontaniumCampaign';
-import { OFFER_END } from '../services/MontaniumCopy';
+import { offerEnd } from '../services/MontaniumCopy';
 import { JoinButton } from '../services/JoinButton';
 import { OldOfferService } from '../services/OldOfferService';
 import { OldOfferRepository } from '../repositories/OldOfferRepository';
@@ -21,11 +22,6 @@ import { UserToRemove } from '../types';
 /** How long the bot waits for a nickname after the button is pressed */
 const NICKNAME_PROMPT_TTL_MS = 5 * 60 * 1000;
 const QA_REFERRAL_START = 'from_qa_under18';
-const QA_WELCOME =
-  'Йоу, это Монтана!\n\n' +
-  'Если хочешь начать кодить пораньше, загляни в Montanium. Внутри уроки Python с нуля, ' +
-  'чат с ребятами и гайд о том, как искать первые проекты и работу в IT до 18 лет.\n\n' +
-  'Буду рад видеть тебя там!';
 
 export class MontanaBot {
   private bot: TelegramBot;
@@ -41,6 +37,7 @@ export class MontanaBot {
   private syncInterval: NodeJS.Timeout | null = null;
   private materials: StreamMaterials | null = null;
   private campaign: MontaniumCampaign | null = null;
+  private crmBridge: CrmBridge | null = null;
   private join: JoinButton | null = null;
   private oldOffer: OldOfferService | null = null;
   private discordSyncInterval: NodeJS.Timeout | null = null;
@@ -66,6 +63,7 @@ export class MontanaBot {
 
     // GigaCRM funnel links and buttons go to the CRM; everything else stays here.
     const crmBridge = CrmBridge.fromSettings(config.crmBridge, [QA_REFERRAL_START]);
+    this.crmBridge = crmBridge;
     if (config.montaniumV10.enabled) {
       if (!crmBridge || !this.materials) throw new Error('Montanium v10 needs the CRM bridge and stream PDF');
       const { freeLessonChatId, freeLessonMessageId, courseVideoIds } = config.montaniumV10;
@@ -133,6 +131,10 @@ export class MontanaBot {
     const dbConnected = await testConnection();
     if (!dbConnected) {
       throw new Error('Failed to connect to database');
+    }
+
+    if (this.crmBridge) {
+      copyStore.startPolling(this.crmBridge);
     }
 
     // Initialize main group
@@ -501,16 +503,15 @@ export class MontanaBot {
 
     // Check if user has access to Montana
     const { isInMainGroup } = await this.membershipService.checkMainGroupMembership(userId);
-    const offerAvailable = !isInMainGroup && (!this.campaign || Date.now() < OFFER_END);
+    const offerAvailable = !isInMainGroup && (!this.campaign || Date.now() < offerEnd());
+    const menu = copyStore.common().menu;
     if (fromQa) {
-      const welcome = isInMainGroup
-        ? 'Йоу, это Монтана! У тебя уже есть доступ к Montanium. Уроки и гайд про первые проекты ждут тебя в канале.'
-        : QA_WELCOME;
+      const welcome = isInMainGroup ? menu.qa_welcome_member : menu.qa_welcome;
       const options = offerAvailable
         ? {
             reply_markup: {
               inline_keyboard: [
-                [{ text: 'Посмотреть условия вступления', url: config.telegram.subscriptionUrl }],
+                [{ text: menu.qa_conditions_button, url: config.telegram.subscriptionUrl }],
               ],
             },
           }
@@ -524,10 +525,7 @@ export class MontanaBot {
     let welcomeMessage: string;
 
     if (isInMainGroup) {
-      welcomeMessage =
-        `Привет! Это бот Honey Montana 👋\n\n` +
-        `✅ Подписка на закрытый клуб Montanium активна — заявки в клубные чаты одобряются автоматически.\n\n` +
-        `Выбери нужный раздел:`;
+      welcomeMessage = menu.member_welcome;
 
       menuButtons.push([{ text: '📊 Мои чаты и статус в клубе', callback_data: 'menu_status' }]);
       if (config.discord.enabled) {
@@ -546,28 +544,25 @@ export class MontanaBot {
         menuButtons.push([{ text: '💎 Тариф «Навсегда» для участников', callback_data: 'menu_old' }]);
       }
     } else {
-      welcomeMessage =
-        `Привет! Это бот Honey Montana 👋\n\n` +
-        `Здесь можно забрать бесплатные материалы по программированию и управлять доступом к закрытому IT-клубу Montanium.\n\n` +
-        `Выбери, что тебе нужно:`;
+      welcomeMessage = menu.guest_welcome;
 
       if (this.campaign?.hasCourse) {
         menuButtons.push([
-          { text: '🐍 Бесплатный мини-курс по Python (3 урока)', callback_data: 'menu_course' },
+          { text: menu.guest_course_button, callback_data: 'menu_course' },
         ]);
       }
       if (this.materials) {
         menuButtons.push([
-          { text: '📄 Бесплатный PDF с задачами и промптом', callback_data: 'menu_materials' },
+          { text: menu.guest_pdf_button, callback_data: 'menu_materials' },
         ]);
       }
       if (canJoinViaCallback) {
         menuButtons.push([
-          { text: '🚀 Закрытый клуб Montanium — условия и вход', callback_data: 'menu_join' },
+          { text: menu.guest_join_button, callback_data: 'menu_join' },
         ]);
       } else if (offerAvailable) {
         menuButtons.push([
-          { text: '🚀 Закрытый клуб Montanium — условия и вход', url: config.telegram.subscriptionUrl },
+          { text: menu.guest_join_button, url: config.telegram.subscriptionUrl },
         ]);
       }
       const clubExtras = [
@@ -589,7 +584,7 @@ export class MontanaBot {
 
   private async handleClubMenu(chatId: number, userId: number): Promise<void> {
     const { isInMainGroup } = await this.membershipService.checkMainGroupMembership(userId);
-    const offerAvailable = !isInMainGroup && (!this.campaign || Date.now() < OFFER_END);
+    const offerAvailable = !isInMainGroup && (!this.campaign || Date.now() < offerEnd());
     const canJoinViaCallback = typeof this.campaign?.menuJoin === 'function' || Boolean(this.join);
 
     const text = isInMainGroup
@@ -1951,6 +1946,7 @@ export class MontanaBot {
   }
 
   async stop(): Promise<void> {
+    copyStore.stopPolling();
     await this.campaign?.stop();
     this.oldOffer?.stop();
 

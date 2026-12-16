@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { copyStore } from './DynamicCopyStore';
 
 export type Segment = 'work' | 'uni' | 'school' | null;
 export type LegacyTouch = 'J1' | 'J2' | 'D1' | 'D2' | 'D3' | 'D4' | 'L1' | 'B1' | 'B2';
@@ -19,16 +20,43 @@ export const BROADCAST_WINDOWS = {
 } as const;
 export const PAYMENT_URL = 'https://t.me/tribute/app?startapp=sWi7';
 
+export function offerEnd(): number {
+  const parsed = Date.parse(copyStore.common().deadlines.offer_end_iso);
+  return Number.isFinite(parsed) ? parsed : OFFER_END;
+}
+
+export function januaryStart(): number {
+  const parsed = Date.parse(copyStore.common().deadlines.january_start_iso);
+  return Number.isFinite(parsed) ? parsed : JANUARY_START;
+}
+
+export function januaryForeverPrice(): string {
+  return copyStore.common().deadlines.january_forever_price || JANUARY_FOREVER_PRICE;
+}
+
+export function paymentUrl(): string {
+  return copyStore.advent().buttons.payment_url || PAYMENT_URL;
+}
+
+export function adventButtons() {
+  return copyStore.advent().buttons;
+}
+
+export function adventTimings() {
+  return copyStore.advent().timings;
+}
+
 export function januaryOfferText(now: number): string {
-  const verb = now < JANUARY_START ? 'будет стоить' : 'стоит';
-  return `с 1 января Montanium навсегда ${verb} ${JANUARY_FOREVER_PRICE}`;
+  const verb = now < januaryStart() ? 'будет стоить' : 'стоит';
+  return `с 1 января Montanium навсегда ${verb} ${januaryForeverPrice()}`;
 }
 
 export function endsAt(touch: Touch, evergreen = false): number {
   if (touch === 'B1' || touch === 'B2') return BROADCAST_WINDOWS[touch][1];
-  if (touch === 'L1') return OFFER_END;
+  const end = offerEnd();
+  if (touch === 'L1') return end;
   return evergreen || evergreenTouch(touch) || touch.startsWith('FL') || touch === 'L15' || touch === 'BFL'
-    ? Infinity : OFFER_END;
+    ? Infinity : end;
 }
 
 export function nameText(text: string, name: string | null): string {
@@ -99,18 +127,26 @@ export class MontaniumCopy {
     }
   }
 
+  private activeConfig(): {
+    join: string;
+    pdf: Record<string, string>;
+    touches: Record<string, TouchTemplate>;
+  } {
+    return copyStore.hasRemote('montanium-advent') ? copyStore.advent() : this.config;
+  }
+
   get join() {
-    return this.config.join;
+    return this.activeConfig().join;
   }
 
   pdf(segment: Segment) {
-    return this.config.pdf[segment ?? 'fallback'];
+    return this.activeConfig().pdf[segment ?? 'fallback'];
   }
 
   touch(touch: LegacyTouch, segment: Segment, name: string | null) {
     const key =
       touch === 'B2' && (segment === 'work' || segment === 'school') ? 'B2_' + segment : touch;
-    const template = this.config.touches[key];
+    const template = this.activeConfig().touches[key];
     return { ...template, text: nameText(template.text, name) };
   }
 }

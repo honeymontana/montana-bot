@@ -1,4 +1,5 @@
-import { JANUARY_START, nameText, OFFER_END, Segment } from './MontaniumCopy';
+import { copyStore } from './DynamicCopyStore';
+import { januaryStart, nameText, offerEnd, Segment } from './MontaniumCopy';
 
 export const LESSON_ENTRY_SOURCES = [
   'free_lesson', 'site_free_lesson', 'stream_live_emig', 'yt_python_base', 'from_qa_under18', 'eg_python',
@@ -54,61 +55,45 @@ export const LESSON_QUESTIONS = {
   },
 } as const;
 
-const OFFERS = {
-  work: `{{name}}, когда учишься кодить параллельно с основной работой, главный барьер вообще не в интеллекте и не в математике. Он в том, сколько живого ресурса у тебя остаётся в девять вечера после рабочего дня.
+export function lessonCaption(): string {
+  return copyStore.freeLesson().lesson_caption;
+}
 
-В классических курсах этот момент игнорируют и грузят полуторачасовыми лекциями, на которых глаза закрываются через двадцать минут. В Montanium весь фундамент устроен иначе:
-• плотные уроки по базе Python на 10–20 минут (20+ уже открыты, добиваем до 30): открыл терминал вечером, разобрал одну конкретную механику, написал код руками, закрыл шаг
-• следом в 2027 году в том же клубе выходят Linux и язык Си
-• вся библиотека моих прикладных гайдов за 2 года: деньги, английский с ИИ, вайбкодинг, нетворкинг и продуктивность
-• живой Discord и чат, куда в любой вечер можно закинуть свой код и быстро понять, где закралась ошибка
+export function existingLessonInvite(): string {
+  return copyStore.freeLesson().existing_lesson_invite;
+}
 
-До 31 декабря вход на 3 месяца стоит 2290р (с 1 января 2990р), а вечный доступ ко всей текущей базе и будущим курсам стоит 4900р (с 1 января удваивается до 9900р).`,
-  uni: `{{name}}, если ты учишься в вузе или колледже, ты наверняка уже заметил этот разрыв: в расписании куча пар, блок-схемы по методичкам пятнадцатилетней давности, а открываешь требования реальной стажировки или садишься за живой Linux-терминал и понимаешь, что руками собрать рабочий проект не из чего.
+export function pdfLessonInvite(): string {
+  return copyStore.freeLesson().pdf_lesson_invite;
+}
 
-В Montanium мы закрываем именно тот инженерный фундамент, который кормит в реальной разработке и на пути инди-хакера:
-• 20+ плотных уроков по базе Python уже внутри (к концу месяца все 30), а в 2027 году следом выходят Linux, командная строка и работа с памятью в Си
-• двухлетняя библиотека из 15+ гайдов: эффективная учёба, английский с ИИ, вайбкодинг, нетворкинг, деньги и запуск собственных digital-продуктов
-• записи закрытых эфиров (включая стрим с Владом Теном) и живой Discord с ребятами, которые реально пишут код, а не покупают готовые лабы
+export function lessonQuestions() {
+  return copyStore.freeLesson().questions;
+}
 
-До 31 декабря вечный билет стоит 4900р (с 1 января вырастет вдвое, до 9900р), тариф на 3 месяца стоит 2290р (с января 2990р). За один старый платёж забираешь фундамент на все годы учёбы вперёд.`,
-  school: `{{name}}, мало кто в школьные годы осознаёт масштаб этой форы: пока 95% сверстников до 11 класса просто скроллят ленту и в панике выбирают ЕГЭ за три месяца до выпуска, один год нормальной практики в коде сейчас даёт тебе к 18 годам колоссальный отрыв.
+export function freeLessonButtons() {
+  return copyStore.freeLesson().buttons;
+}
 
-В Montanium уже собралась сильная тусовка школьников и первокурсников, которые вместе решают задачи в нашем Discord:
-• сразу открываются 20+ уроков по базе Python (добиваем до 30 в декабре), а следом в 2027 выходят Linux и язык Си
-• внутри лежит отдельный закрытый гайд о том, как легально брать первые заказы и находить работу в IT, когда тебе ещё нет 18 лет
-• плюс вся библиотека гайдов за 2 года: учёба, английский с ИИ, вайбкодинг, деньги и медийка
-
-До 31 декабря тариф на 3 месяца стоит 2290р (с 1 января 2990р), а доступ навсегда стоит 4900р (с 1 января станет 9900р). Вечный доступ за 4900р это отличный вариант подарка на Новый год: покажи сообщение родителям, инвестицию в твёрдую профессию они поддержат с удовольствием.`,
-} as const;
-
-const EXISTING_LESSON_PING = `{{name}}, ну как тебе разбор?
-
-Заметил главное отличие от попсовых курсов? Мы за 8 минут не рисовали детские кубики про «переменная это коробочка», а сразу спустились в терминал, байты и реальную механику того, как Python живёт в памяти компьютера. Как только понимаешь эту физику, код перестаёт казаться чёрной магией.
-
-Ровно в таком плотном формате внутри Montanium уже собрана база Python (20+ уроков открыты сразу, к концу месяца все 30), дальше выходят Linux и Си, плюс работают живой Discord и вся библиотека моих гайдов за 2 года.
-
-До 31 декабря забрать доступ навсегда можно за 4900р (с 1 января будет 9900р), либо зайти на 3 месяца за 2290р (дальше 2990р).`;
+export function freeLessonTimings() {
+  return copyStore.freeLesson().timings;
+}
 
 export function lessonWelcome(source: LessonEntrySource, name: string | null): string {
+  const fl = copyStore.freeLesson();
   if (source === 'from_qa_under18') {
-    return nameText(`Йоу, {{name}}! Раз на QA-наставничество пока рано из-за возраста, лови другой вариант.
-
-В Montanium есть база Python, материалы по Linux и отдельный гайд про первые проекты и работу в IT до 18. Можешь бесплатно глянуть один из первых уроков курса. Он идёт восемь минут.`, name);
+    return nameText(fl.welcome_from_qa_under18, name);
   }
-  return nameText(`Йоу, {{name}}! Ты в боте Montanium, моего закрытого IT-клуба. Веду его уже два года.
-
-Внутри идём от базы Python, Linux и Си до проектов и AI-инженерии. Плюс мои гайды, чат и Discord.
-
-Чтобы не покупать кота в мешке, можешь бесплатно посмотреть один из первых уроков курса по Python. Он идёт восемь минут. Если уже всё знаешь про клуб, можешь сразу зайти.`, name);
+  return nameText(fl.welcome_default, name);
 }
 
 export function lessonPrices(now: number): string {
-  if (now < OFFER_END) {
-    return 'До 31 декабря:\n3 месяца: 2290р (с 1 января 2990р)\nНавсегда: 4900р (с 1 января 9900р)';
+  const prices = copyStore.freeLesson().prices;
+  if (now < offerEnd()) {
+    return prices.before_deadline;
   }
-  if (now < JANUARY_START) return 'С 1 января навсегда будет стоить 9900р.';
-  return '3 месяца: 2990р\nНавсегда: 9900р\nОтдельный модуль: 2500р.';
+  if (now < januaryStart()) return prices.transition;
+  return prices.january;
 }
 
 function capitalizeLeading(text: string): string {
@@ -116,26 +101,22 @@ function capitalizeLeading(text: string): string {
 }
 
 export function lessonOffer(segment: Segment, name: string | null, now: number): string {
-  return currentOfferCopy(capitalizeLeading(nameText(OFFERS[segment ?? 'work'], name)), now);
+  const offers = copyStore.freeLesson().offers;
+  return currentOfferCopy(capitalizeLeading(nameText(offers[segment ?? 'work'], name)), now);
 }
 
 export function existingLessonPing(now: number, name: string | null = null): string {
-  return currentOfferCopy(capitalizeLeading(nameText(EXISTING_LESSON_PING, name)), now);
+  return currentOfferCopy(capitalizeLeading(nameText(copyStore.freeLesson().existing_lesson_ping, name)), now);
 }
 
 export function practiceFollowup(name: string | null, hadPdf: boolean, now: number): string {
-  const opening = hadPdf
-    ? 'Бери пару задач из PDF со стрима и попробуй решить их руками.'
-    : 'Закинул бонусом мой PDF с задачами по уровням и промптом, который проверяет код по стилю и ошибкам.';
-  return nameText(`{{name}}, ${opening}
-
-Попробуй сегодня потыкать Python в терминале и решить пару задач. Если хочешь пройти всю базу Python, Linux и Си в одном клубе, вот условия Montanium.
-
-${lessonPrices(now)}`, name);
+  const practice = copyStore.freeLesson().practice;
+  const opening = hadPdf ? practice.opening_had_pdf : practice.opening_sent_pdf;
+  return nameText(`{{name}}, ${opening}\n\n${practice.body}\n\n${lessonPrices(now)}`, name);
 }
 
 export function currentOfferCopy(text: string, now: number): string {
-  if (now < OFFER_END) return text;
+  if (now < offerEnd()) return text;
   const paragraphs = text.split(/\n\n/).filter(paragraph => !/4900р|2290р|9900р/.test(paragraph));
   return [...paragraphs, lessonPrices(now)].join('\n\n');
 }
