@@ -209,6 +209,7 @@ describe('General /start menu and club callbacks', () => {
         images: dir,
         admins: [],
         deliveryPaused: true,
+        promotionsStopped: async () => false,
         courseMedia: { chatId: '-5300695681', ids: [101, 102, 103, 104] },
         freeLesson: {
           media: { chatId: '-5300695681', messageId: 100 },

@@ -153,6 +153,7 @@ export class MontaniumCampaign implements BridgeActions {
   private readonly freeLesson?: FreeLessonOptions;
   private readonly course?: EvergreenPython;
   private readonly workQa?: WorkQaCampaign;
+  private readonly promotionsStopped: (uid: number) => Promise<boolean | null>;
   private lessonFileId: string | null = null;
   private readonly sendingLesson = new Set<number>();
   private interval: NodeJS.Timeout | null = null;
@@ -174,11 +175,13 @@ export class MontaniumCampaign implements BridgeActions {
       freeLesson?: FreeLessonOptions;
       courseMedia?: CourseMedia;
       workQaStatus?: (uid: number) => Promise<WorkQaStatus | null>;
+      promotionsStopped: (uid: number) => Promise<boolean | null>;
     },
     private readonly now = Date.now
   ) {
     this.channel = options.channel;
     this.deliveryPaused = options.deliveryPaused;
+    this.promotionsStopped = options.promotionsStopped;
     this.freeLesson = options.freeLesson;
     this.repo = new MontaniumRepository(Boolean(this.freeLesson), Boolean(options.courseMedia),
       Boolean(options.workQaStatus));
@@ -193,6 +196,7 @@ export class MontaniumCampaign implements BridgeActions {
     if (options.courseMedia) {
       if (!options.freeLesson) throw new Error('The Montanium mini-course needs the shared Python sample');
       this.course = new EvergreenPython(bot, this.gate, options.courseMedia, {
+        promotionsStopped: this.promotionsStopped,
         access: uid => this.access(uid),
         stop: (uid, reason) => this.repo.stop(uid, reason),
         finish: lead => this.finishCourse(lead),
@@ -769,6 +773,7 @@ export class MontaniumCampaign implements BridgeActions {
   }
 
   private async canSendOffer(uid: number) {
+    if ((await this.promotionsStopped(uid)) !== false) return false;
     if (await this.workQa?.held(uid)) return false;
     const access = await this.access(uid);
     if (access === 'inside') await this.repo.stop(uid, 'access');
@@ -854,6 +859,15 @@ export class MontaniumCampaign implements BridgeActions {
     }
     if (access === 'unknown') {
       await this.repo.defer(job, new Date(this.now() + guardRetry));
+      return;
+    }
+    const stopped = await this.promotionsStopped(job.uid);
+    if (stopped === null) {
+      await this.repo.defer(job, new Date(this.now() + guardRetry));
+      return;
+    }
+    if (stopped) {
+      await this.repo.cancelPromotions(job.uid);
       return;
     }
     if (!(await this.repo.reserve(job, new Date(this.now())))) return;

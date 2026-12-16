@@ -86,6 +86,7 @@ function setup(now = OFFER_END - 60_000, deliveryPaused = false, freeLesson = fa
     fs.writeFileSync(path.join(photos, photo), '');
   fs.writeFileSync(path.join(photos, 'python-introduction.mp4'), 'fixture');
   const stream = { send: jest.fn().mockResolvedValue(true) };
+  const promotionsStopped = jest.fn<Promise<boolean | null>, [number]>(async () => false);
   const bot = {
     getMe: jest.fn().mockResolvedValue({ id: botId, is_bot: true }),
     getChatMember: jest.fn(async (_chatId: string, userId: number) =>
@@ -116,6 +117,7 @@ function setup(now = OFFER_END - 60_000, deliveryPaused = false, freeLesson = fa
       images: photos,
       admins: [],
       deliveryPaused,
+      promotionsStopped,
       freeLesson: freeLesson ? {
         media: { chatId: '-1002468', messageId: 37 },
         report: jest.fn().mockResolvedValue(true),
@@ -127,8 +129,22 @@ function setup(now = OFFER_END - 60_000, deliveryPaused = false, freeLesson = fa
     () => now
   );
   const copy = new MontaniumCopy(path.join(photos, 'copy.json'));
-  return { campaign, bot, copy, stream };
+  return { campaign, bot, copy, stream, promotionsStopped };
 }
+
+it('cancels scheduled marketing after contact and defers if CRM is unavailable', async () => {
+  const { campaign, bot, promotionsStopped } = setup();
+  const cancel = jest.spyOn(MontaniumRepository.prototype, 'cancelPromotions').mockResolvedValue(undefined);
+  const defer = jest.spyOn(MontaniumRepository.prototype, 'defer').mockResolvedValue(undefined);
+  promotionsStopped.mockResolvedValueOnce(true).mockResolvedValueOnce(null);
+  await campaign['deliver']({ ...lead, touch: 'D2' });
+  expect(cancel).toHaveBeenCalledWith(uid);
+  await campaign['deliver']({ ...lead, touch: 'D1' });
+  expect(defer).toHaveBeenCalledTimes(1);
+  expect(MontaniumRepository.prototype.reserve).not.toHaveBeenCalled();
+  expect(bot.sendMessage).not.toHaveBeenCalled();
+  expect(bot.sendPhoto).not.toHaveBeenCalled();
+});
 
 function tap(action: string, receipt = 42) {
   return {

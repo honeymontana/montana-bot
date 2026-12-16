@@ -130,6 +130,25 @@ export class CrmBridge {
     }
   }
 
+  /** null means the decision is unavailable. Scheduled sends must wait. */
+  async promotionsStopped(uid: number): Promise<boolean | null> {
+    const url = new URL(this.options.url);
+    url.pathname = url.pathname.replace(/\/$/, '') + '/montanium-promotion-status';
+    try {
+      const { status, data } = await this.http.post<{ stopped?: boolean }>(
+        url.toString(), { telegram_id: uid }, {
+          headers: { 'X-Telegram-Bot-Api-Secret-Token': this.options.secret },
+          timeout: this.options.timeoutMs ?? 5000,
+          maxRedirects: 0,
+          validateStatus: () => true,
+        }
+      );
+      return status === 200 && typeof data?.stopped === 'boolean' ? data.stopped : null;
+    } catch {
+      return null;
+    }
+  }
+
   async workQaStatus(uid: number): Promise<WorkQaStatus | null> {
     const url = new URL(this.options.url);
     url.pathname = url.pathname.replace(/\/$/, '') + '/montanium-qa-status';

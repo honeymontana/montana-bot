@@ -492,6 +492,13 @@ export class MontaniumRepository {
     });
   }
 
+  async cancelPromotions(uid: number) {
+    await pool.query(
+      `UPDATE montanium_v10_delivery SET status='cancelled',changed_at=now()
+       WHERE telegram_id=$1 AND status IN ('pending','eg_pending')`, [uid]
+    );
+  }
+
   async defer(job: Due, at: Date) {
     await pool.query(
       `UPDATE montanium_v10_delivery SET due_at=$3 WHERE telegram_id=$1 AND touch=$2 AND status=$4`,
