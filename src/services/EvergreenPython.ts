@@ -24,6 +24,7 @@ export interface CourseMedia {
 }
 
 interface CourseHooks {
+  promotionsStopped(uid: number): Promise<boolean | null>;
   access(uid: number): Promise<Access>;
   stop(uid: number, reason: 'access' | 'unreachable'): Promise<void>;
   finish(lead: CourseLead): Promise<void>;
@@ -222,7 +223,13 @@ export class EvergreenPython {
       await this.repo.defer(job, new Date(this.now() + 10 * 60_000));
       return;
     }
-    if (!(await this.repo.advance(job, new Date(this.now())))) return;
+    const stopped = await this.hooks.promotionsStopped(job.uid);
+    if (stopped === null) {
+      await this.repo.defer(job, new Date(this.now() + 10 * 60_000));
+      return;
+    }
+    // Let the course unlock normally, without the scheduled reminder or upsell.
+    if (!(await this.repo.advance(job, new Date(this.now()))) || stopped) return;
     if (job.action === 'finish') {
       await this.hooks.finish(job);
       return;

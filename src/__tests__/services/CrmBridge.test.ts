@@ -72,6 +72,21 @@ it('reads QA status with the Helper secret and defers on errors or invalid repli
   expect(await crm.workQaStatus(42)).toBeNull();
 });
 
+it('requires an authenticated, explicit promotion decision', async () => {
+  const { http, post } = httpReturning();
+  const crm = bridge(http);
+  post.mockResolvedValueOnce({ status: 200, data: { stopped: true } });
+  post.mockResolvedValueOnce({ status: 200, data: { stopped: false } });
+  post.mockResolvedValueOnce({ status: 200, data: { stopped: 'false' } });
+  post.mockResolvedValueOnce({ status: 403, data: { stopped: false } });
+  expect(await crm.promotionsStopped(42)).toBe(true);
+  expect(post).toHaveBeenCalledWith(URL + '/montanium-promotion-status', { telegram_id: 42 },
+    expect.objectContaining({ headers: { 'X-Telegram-Bot-Api-Secret-Token': 's3cret' }, maxRedirects: 0 }));
+  expect(await crm.promotionsStopped(42)).toBe(false);
+  expect(await crm.promotionsStopped(42)).toBeNull();
+  expect(await crm.promotionsStopped(42)).toBeNull();
+});
+
 describe('CrmBridge.matches', () => {
   const crm = bridge(httpReturning().http);
 

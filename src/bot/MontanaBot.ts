@@ -85,6 +85,7 @@ export class MontanaBot {
         publicChannel: config.montaniumV10.publicChannel,
         deliveryPaused: config.montaniumV10.deliveryPaused,
         workQaStatus: uid => crmBridge.workQaStatus(uid),
+        promotionsStopped: uid => crmBridge.promotionsStopped(uid),
         courseMedia: videoIds.length
           ? { chatId: freeLessonChatId, ids: [videoIds[0], videoIds[1], videoIds[2], videoIds[3]] }
           : undefined,

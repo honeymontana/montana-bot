@@ -30,6 +30,7 @@ withPostgres('Evergreen Python in PostgreSQL', () => {
     const bot = { sendMessage: jest.fn(sent), editMessageText: jest.fn(sent), copyMessage: jest.fn(sent) };
     const gate = { allow: jest.fn(async () => true) };
     const hooks = {
+      promotionsStopped: jest.fn(async () => false),
       access: jest.fn<Promise<'outside' | 'inside' | 'unknown'>, [number]>(async () => 'outside'),
       stop: jest.fn(async () => {}),
       finish: jest.fn(async () => {}),
@@ -42,6 +43,18 @@ withPostgres('Evergreen Python in PostgreSQL', () => {
     return { course, bot, gate, hooks, move: (offset: number) => { now += offset; },
       setClock: (timestamp: number) => { now = timestamp; } };
   }
+
+  it('keeps requested lessons available but suppresses scheduled reminders after contact', async () => {
+    const { course, bot, hooks, move } = fixture();
+    await repo.open(lead, at(0), false);
+    hooks.promotionsStopped.mockResolvedValue(true);
+    move(10 * minute);
+    await course.tick(() => true);
+    expect(hooks.promotionsStopped).toHaveBeenCalledWith(lead.uid);
+    expect(bot.sendMessage).not.toHaveBeenCalled();
+    await course.video(lead, 1);
+    expect(bot.copyMessage).toHaveBeenCalledTimes(1);
+  });
 
   beforeAll(() => {
     if (process.env.NODE_ENV !== 'test' || !process.env.DB_NAME?.endsWith('_test')) {
