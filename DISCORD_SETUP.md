@@ -1,110 +1,38 @@
-# Настройка Discord OAuth для Montana Bot
+# Доступ к Montanium в Discord
 
-## 1. Создание Discord приложения
+Участник открывает [Helper Bot](https://t.me/montana_helper_bot?start=discord) с того Telegram-аккаунта, который состоит в закрытом канале. Бот проверяет членство при входе и перед привязкой.
 
-1. Перейди на https://discord.com/developers/applications
-2. Нажми **"New Application"**
-3. Введи название (например, "Montana Helper")
-4. Нажми **"Create"**
+- **Из Telegram** нажми «Подключить через Discord», выбери свой аккаунт и подтверди запрос Discord. Бот добавит тебя на сервер и откроет #гигачат.
+- **С сервера** нажми «Получить доступ» в #welcome или выбери команду `/verify` без кода. Открой личную ссылку, нажми «Старт» в Telegram, проверь имя и подтверди свой аккаунт.
+- **Если браузер не открылся** выбери «Войти по коду». Скопируй 8 символов и вставь в поле code команды `/verify` на сервере или в личку боту Montana helper. Код действует 15 минут. Не публикуй его в чате.
+- **Если каналы пропали** отправь `/discord` в Telegram. Бот проверит реальную роль и попробует восстановить её. Для смены аккаунта выбери «Сменить или отвязать аккаунт» и подтверди действие.
 
-## 2. Настройка Bot
+## Настройка бота
 
-1. В левом меню выбери **"Bot"**
-2. Нажми **"Reset Token"** (или "Add Bot" если бота ещё нет)
-3. **Скопируй токен** (формат: `MTIzNDU2Nzg5MDEyMzQ1Njc4OQ.GaBcDe.AbCdEfGhIjKlMnOpQrStUvWxYz`)
-4. Включи следующие настройки:
-   - ✅ **Presence Intent**
-   - ✅ **Server Members Intent**
-   - ✅ **Message Content Intent**
-5. В разделе **Authorization Flow:**
-   - ✅ **PUBLIC BOT** (выключить, если хочешь чтобы только ты мог добавлять бота)
-6. Нажми **"Save Changes"**
+Используется один процесс Helper Bot. Перезапуск сбрасывает временные ссылки и коды. Привязки остаются в таблице discord_links. Включи DISCORD_ENABLED, укажи DISCORD_BOT_TOKEN, DISCORD_GUILD_ID, DISCORD_MEMBER_ROLE_ID и действующий DISCORD_INVITE_URL. У бота должен быть доступ к участникам (Server Members Intent), командам, выдаче роли Chad, приглашениям и чтению истории и публикации в #welcome. Роль бота должна быть выше Chad. Бот Telegram должен видеть участников MAIN_GROUP_ID.
 
-## 3. Настройка OAuth2
+Для сервера Montanium используются следующие параметры.
 
-1. В левом меню выбери **"OAuth2"** → **"General"**
-2. **Client ID** - скопируй (это просто Application ID)
-3. Нажми **"Reset Secret"** и **скопируй Client Secret**
-4. В разделе **"Redirects"** добавь:
-   ```
-   http://localhost:8080/auth/discord/callback
-   ```
-   (или твой публичный домен если есть)
-5. Нажми **"Save Changes"**
-
-## 4. Добавление бота на сервер
-
-1. В левом меню выбери **"OAuth2"** → **"URL Generator"**
-2. В **SCOPES** выбери:
-   - ✅ `bot`
-   - ✅ `identify`
-   - ✅ `guilds`
-3. В **BOT PERMISSIONS** выбери:
-   - ✅ **Manage Roles** (для выдачи ролей)
-   - ✅ **View Channels**
-   - ✅ **Send Messages**
-4. Скопируй **Generated URL** внизу и открой в браузере
-5. Выбери свой сервер и нажми **"Authorize"**
-
-## 5. Получение Guild ID и Role ID
-
-### Guild ID (ID сервера):
-1. Открой Discord
-2. **User Settings** → **Advanced** → включи **"Developer Mode"**
-3. ПКМ на название сервера → **"Copy Server ID"**
-
-### Role ID (ID роли для Montana участников):
-1. На сервере: **Server Settings** → **Roles**
-2. Создай роль (например, "Montana Member") или выбери существующую
-3. ПКМ на роль → **"Copy Role ID"**
-4. **Важно:** Роль бота должна быть **выше** роли Montana Member в иерархии!
-
-## 6. Обновление .env файла
-
-Вставь полученные значения в `.env`:
-
-```bash
-# Discord Integration
-DISCORD_ENABLED=true
-DISCORD_BOT_TOKEN=<токен из шага 2>
-DISCORD_CLIENT_ID=<Application ID из шага 3>
-DISCORD_CLIENT_SECRET=<Client Secret из шага 3>
-DISCORD_GUILD_ID=<Guild ID из шага 5>
-DISCORD_MEMBER_ROLE_ID=<Role ID из шага 5>
-DISCORD_REDIRECT_URI=http://localhost:8080/auth/discord/callback
-OAUTH_PORT=8080
+```dotenv
+DISCORD_CLIENT_ID=1307340798580232292
+DISCORD_WELCOME_CHANNEL_ID=1420085333596573758
+DISCORD_CHAT_CHANNEL_ID=1422859422975262810
+DISCORD_REDIRECT_URI=https://discord.xmontana.com/auth/discord/callback
+DISCORD_OAUTH_PORT=8787
+DISCORD_OAUTH_ENABLED=false
 ```
 
-## 7. Перезапуск бота
+## Включение OAuth
 
-После обновления `.env` перезапусти бота:
-```bash
-# Останови текущий процесс (Ctrl+C)
-# Затем запусти заново:
-npm run dev
-```
+1. В [настройках Montana helper](https://discord.com/developers/applications/1307340798580232292/oauth2) добавь в Redirects точное значение DISCORD_REDIRECT_URI и сохрани. DISCORD_CLIENT_SECRET берётся из окружения сервера. Не отправляй его в чат и не добавляй в Git.
+2. После согласования инфраструктуры направь discord.xmontana.com на HTTPS-прокси. Проксируй только GET /auth/discord/start и GET /auth/discord/callback с параметрами и cookie на 127.0.0.1:8787 в том же окружении, где работает бот. Выключи кэширование и запись URL с параметрами, заголовков и cookie в логи на всех уровнях. Закрой внешний доступ к порту приложения.
+3. После согласования выпуска включи DISCORD_OAUTH_ENABLED=true и перезапусти единственный процесс. Проверь событие Discord OAuth ready. Без OAuth остаются подтверждение из Discord и вход по коду. Для отката выключи флаг и перезапусти процесс.
+4. На тестовом аккаунте пройди вход с телефона и компьютера. Проверь выдачу Chad, переход в #гигачат, отмену, истечение ссылки, повторный вход, отсутствие доступа без членства и сохранность прежней привязки при выборе другого аккаунта. При недоступности Telegram синхронизация пропускает участника.
 
-## Проверка
+Запрос [OAuth2](https://docs.discord.com/developers/topics/oauth2) использует identify и guilds.join для [вступления на сервер](https://docs.discord.com/developers/resources/guild#add-guild-member). Токены пользователя не сохраняются. Ссылка входа действует 10 минут.
 
-После перезапуска в логах должно появиться:
-```
-✅ Discord integration initialized successfully
-✅ Discord OAuth server started on port 8080
-```
+## Сообщение в #welcome
 
-Теперь можно использовать `/linkdiscord` в Telegram боте!
+Просмотр без сети и публикации — `node scripts/discord-welcome.cjs`.
 
-## Troubleshooting
-
-### Ошибка "An invalid token was provided"
-- Проверь что `DISCORD_BOT_TOKEN` правильный (начинается с букв и цифр, содержит точки)
-- Убедись что скопировал весь токен полностью
-- Попробуй сгенерировать новый токен
-
-### OAuth сервер не запускается
-- Проверь что порт 8080 свободен: `lsof -i :8080`
-- Убедись что `DISCORD_ENABLED=true`
-
-### Роль не выдаётся автоматически
-- Убедись что роль бота выше роли Montana Member в Server Settings → Roles
-- Проверь что бот имеет право "Manage Roles"
+После согласования публикации и запуска новой версии можно выполнить `node scripts/discord-welcome.cjs --publish` в окружении бота. Скрипт проверяет приложение, сервер и канал. Он обновляет своё сообщение с кнопкой или публикует его один раз. Старое объявление другого автора со ссылкой на прежний домен останется на месте. Попроси автора отредактировать его и закрепи актуальную инструкцию.

@@ -1,3 +1,4 @@
+import { discordMenu } from './DiscordMenu';
 import TelegramBot from 'node-telegram-bot-api';
 import { config } from '../config';
 import { log } from '../utils/logger';
@@ -176,6 +177,7 @@ export class MontanaBot {
         return;
       }
 
+      await this.discordService.startOAuth();
       // Start periodic Discord role sync
       this.startDiscordRoleSync();
       log.info('Discord integration initialized successfully');
@@ -216,7 +218,7 @@ export class MontanaBot {
     this.bot.on('message', (msg) => {
       if (msg.text && msg.text.startsWith('/')) {
         log.info('Command received', {
-          command: msg.text,
+          command: msg.text.split(/\s/)[0],
           userId: msg.from?.id,
           username: msg.from?.username,
           chatId: msg.chat.id,
@@ -307,9 +309,41 @@ export class MontanaBot {
     });
 
     // Discord command: /discord [nickname|отвязать]
-    this.bot.onText(/^\/discord(?:\s+(.+))?$/, async (msg, match) => {
-      await this.handleDiscord(msg, match?.[1]);
-    });
+    this.bot.onText(
+      /^\/(?:discord|linkdiscord|discordstatus|setdiscord|unlinkdiscord)(?:@montana_helper_bot)?(?:\s+(.+))?$/i,
+      (msg, match) => {
+        if (msg.chat.type !== 'private' || msg.from?.is_bot || msg.from?.id !== msg.chat.id) return;
+        const param = match?.[1]?.trim().replace(/^@/, '');
+        const unlink =
+          msg.text?.toLowerCase().startsWith('/unlinkdiscord') ||
+          ['отвязать', 'unlink'].includes(param?.toLowerCase() || '');
+        const nick =
+          !unlink && param && !['привязать', 'link'].includes(param.toLowerCase())
+            ? param
+            : undefined;
+        void discordMenu(
+          this.bot,
+          this.discordService,
+          this.discordRepo,
+          msg.chat.id,
+          unlink ? 'unlink' : 'link',
+          nick
+        );
+      }
+    );
+    this.bot.onText(
+      /^(?:discord|дискорд|дс|(?:получить доступ в|как привязать) (?:discord|дс|дискорд)(?: канал)?)\??\s*$/i,
+      (msg) => {
+        if (
+          msg.chat.type === 'private' &&
+          !msg.from?.is_bot &&
+          msg.from?.id === msg.chat.id &&
+          !this.pendingNicknameInput.has(msg.chat.id)
+        ) {
+          void discordMenu(this.bot, this.discordService, this.discordRepo, msg.chat.id);
+        }
+      }
+    );
 
     // Handle join requests
     this.bot.onText(/^\/minecraft/, async (msg) => {
@@ -435,6 +469,22 @@ export class MontanaBot {
 
     if (!userId) return;
 
+    if (
+      deepLinkParam === 'discord' ||
+      deepLinkParam === 'linkdiscord' ||
+      deepLinkParam?.startsWith('ds_')
+    ) {
+      if (msg.chat.type !== 'private' || chatId !== userId || msg.from?.is_bot) return;
+      await discordMenu(
+        this.bot,
+        this.discordService,
+        this.discordRepo,
+        userId,
+        deepLinkParam.startsWith('ds_') ? 'from:' + deepLinkParam.slice(3) : 'link'
+      );
+      return;
+    }
+
     const fromQa =
       deepLinkParam === QA_REFERRAL_START &&
       msg.chat.type === 'private' &&
@@ -468,12 +518,6 @@ export class MontanaBot {
 
       if (deepLinkParam === 'old' && this.oldOffer) {
         await this.handleOld(msg);
-        return;
-      }
-
-      // Discord link action
-      if (deepLinkParam === 'discord' || deepLinkParam === 'linkdiscord') {
-        await this.handleDiscord(msg, 'привязать');
         return;
       }
 
@@ -639,6 +683,14 @@ export class MontanaBot {
       statusMessage += `\nВы пока не состоите в дополнительных чатах клуба.`;
     }
 
+    if (config.discord.enabled && msg.chat.type === 'private' && userId === chatId) {
+      await this.bot.sendMessage(chatId, statusMessage, {
+        reply_markup: {
+          inline_keyboard: [[{ text: '🎮 Доступ в Discord', callback_data: 'discord_link' }]],
+        },
+      });
+      return;
+    }
     await this.bot.sendMessage(chatId, statusMessage);
   }
 
@@ -1144,8 +1196,8 @@ export class MontanaBot {
       helpMessage += `
 
 *Discord интеграция:*
-🔗 \`/discord\` - Показать инструкцию по привязке
-🔗 \`/discord ваш_ник\` - Привязать Discord аккаунт
+🔗 \`/discord\` - Подключить Discord или проверить доступ
+После входа откроется #гигачат на сервере Montanium
 ❌ \`/discord отвязать\` - Отвязать Discord аккаунт`;
     }
 
@@ -1329,7 +1381,7 @@ export class MontanaBot {
 
     // Add Discord commands if enabled
     if (config.discord.enabled) {
-      commands.push({ command: 'discord', description: 'Discord интеграция и статус' });
+      commands.push({ command: 'discord', description: 'Подключить Discord или проверить доступ' });
     }
 
     if (config.minecraft.enabled) {
@@ -1443,143 +1495,6 @@ export class MontanaBot {
       return false;
     }
     return true;
-  }
-
-  /**
-   * Handle /discord command with mandatory Discord ownership verification
-   */
-  private async handleDiscord(
-    msg: TelegramBot.Message,
-    param?: string,
-    overrideUserId?: number
-  ): Promise<void> {
-    const chatId = msg.chat.id;
-    const userId = overrideUserId || msg.from?.id;
-
-    if (!userId) return;
-
-    log.info('Discord command', { userId, param, chatId });
-
-    if (!config.discord.enabled) {
-      await this.bot.sendMessage(chatId, '❌ Discord интеграция отключена.');
-      return;
-    }
-
-    if (!this.discordService || !this.discordService.isReady()) {
-      await this.bot.sendMessage(chatId, '❌ Discord бот не подключен. Попробуйте позже.');
-      return;
-    }
-
-    const existingLink = await this.discordRepo.findByTelegramId(userId);
-    const trimmedParam = param?.trim();
-    const lowerParam = trimmedParam?.toLowerCase();
-
-    // Без параметров при уже существующей привязке — показать статус
-    if (!trimmedParam && existingLink) {
-      const { isInMainGroup } = await this.membershipService.checkMainGroupMembership(userId);
-      const hasRole = isInMainGroup;
-
-      await this.bot.sendMessage(
-        chatId,
-        `Discord статус\n\n` +
-          `Привязан: ${existingLink.discord_username}\n` +
-          `Роль с доступом: ${hasRole ? 'Активна' : 'Не активна'}\n\n` +
-          `${
-            hasRole
-              ? 'У вас есть роль с доступом'
-              : 'Для роли с доступом вступите в Montana Telegram группу'
-          }`,
-        {
-          reply_markup: {
-            inline_keyboard: [
-              [{ text: 'Привязать другой Discord', callback_data: 'discord_relink' }],
-              [{ text: 'Отвязать Discord', callback_data: 'discord_unlink' }],
-            ],
-          },
-        }
-      );
-      return;
-    }
-
-    // Отвязать собственный аккаунт
-    if (lowerParam === 'отвязать' || lowerParam === 'unlink') {
-      if (!existingLink) {
-        await this.bot.sendMessage(chatId, 'У вас нет привязанного Discord аккаунта');
-        return;
-      }
-
-      await this.discordService.deactivateOldLink(userId);
-      await this.discordRepo.deleteByTelegramId(userId);
-
-      await this.bot.sendMessage(
-        chatId,
-        `Discord аккаунт отвязан\n\nЧтобы привязать другой аккаунт, введите команду:\n/discord`
-      );
-
-      log.info('Discord account unlinked', {
-        telegramId: userId,
-        discordId: existingLink.discord_id,
-      });
-      return;
-    }
-
-    // Привязка / перепривязка требует активного участия в основной Telegram группе
-    const { isInMainGroup } = await this.membershipService.checkMainGroupMembership(userId);
-    if (!isInMainGroup) {
-      await this.bot.sendMessage(
-        chatId,
-        `Для привязки Discord нужна активная подписка на закрытый клуб Montanium.\n\nОформите доступ к клубу и попробуйте снова.`
-      );
-      return;
-    }
-
-    // Если передан конкретный Discord username (не служебное слово "привязать"/"link")
-    let expectedUsername: string | undefined;
-    if (trimmedParam && lowerParam !== 'привязать' && lowerParam !== 'link') {
-      const cleanUsername = trimmedParam.replace(/^@/, '').trim();
-      if (cleanUsername.length < 2 || cleanUsername.length > 32) {
-        await this.bot.sendMessage(
-          chatId,
-          `Некорректный Discord ник\n\nНик должен быть от 2 до 32 символов`
-        );
-        return;
-      }
-
-      const existingDiscordLink = await this.discordRepo.findByDiscordUsername(cleanUsername);
-      if (existingDiscordLink && Number(existingDiscordLink.telegram_id) !== userId) {
-        await this.bot.sendMessage(
-          chatId,
-          `Этот Discord аккаунт уже привязан к другому Telegram\n\nОдин Discord = один Telegram`
-        );
-        return;
-      }
-      expectedUsername = cleanUsername;
-    }
-
-    const { code, expiresInMinutes } = this.discordService.issueVerificationCode(
-      userId,
-      chatId,
-      expectedUsername
-    );
-    const inviteUrl = config.discord.inviteUrl || 'https://discord.gg/sjWNCKJJ36';
-    const targetNote = expectedUsername
-      ? `Для аккаунта Discord: \`${expectedUsername}\`\n\n`
-      : '';
-
-    await this.bot.sendMessage(
-      chatId,
-      `🔐 *Подтверждение привязки Discord*\n\n` +
-        targetNote +
-        `1. Подключитесь на сервер Discord:\n${inviteUrl}\n\n` +
-        `2. Подтвердите владение аккаунтом в Discord одним из способов:\n` +
-        `• введите на сервере команду \`/verify code:${code}\`\n` +
-        `• или отправьте код \`${code}\` в личные сообщения Discord-боту Montana\n\n` +
-        `⏳ Код одноразовый и действует ${expiresInMinutes} минут.`,
-      {
-        parse_mode: 'Markdown',
-        disable_web_page_preview: true,
-      }
-    );
   }
 
   private startDiscordRoleSync(): void {
@@ -1909,15 +1824,17 @@ export class MontanaBot {
       } else if (data === 'menu_course') {
         if (query.message?.chat.type !== 'private' || chatId !== userId) return;
         await this.bot.sendMessage(chatId, 'Мини-курс пока недоступен. Попробуй чуть позже.');
-      } else if (data === 'discord_link') {
-        // Привязать Discord
-        await this.handleDiscord(query.message as TelegramBot.Message, 'привязать', userId);
-      } else if (data === 'discord_relink') {
-        // Перепривязать Discord: старая привязка заменится автоматически после подтверждения кода
-        await this.handleDiscord(query.message as TelegramBot.Message, 'привязать', userId);
-      } else if (data === 'discord_unlink') {
-        // Отвязать Discord
-        await this.handleDiscord(query.message as TelegramBot.Message, 'отвязать', userId);
+      } else if (data?.startsWith('discord_')) {
+        if (query.message?.chat.type !== 'private' || chatId !== userId || query.from.is_bot)
+          return;
+        const action = data.slice('discord_'.length);
+        await discordMenu(
+          this.bot,
+          this.discordService,
+          this.discordRepo,
+          userId,
+          action === 'relink' ? 'unlink' : action
+        );
       } else if (data === 'mc_menu') {
         await this.handleMinecraft(query.message as TelegramBot.Message, userId);
       } else if (data === 'mc_link') {
@@ -1938,7 +1855,7 @@ export class MontanaBot {
         await this.handleMinecraftUnlink(chatId, userId);
       }
     } catch (error) {
-      log.error('Error handling callback query', { error, userId, data });
+      log.error('Error handling callback query', { userId, action: data.split(':')[0] });
       await this.bot.answerCallbackQuery(query.id, {
         text: '❌ Произошла ошибка. Попробуйте позже.',
         show_alert: true,

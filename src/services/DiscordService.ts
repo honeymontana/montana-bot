@@ -1,3 +1,5 @@
+import { chatUrl, expired, invite, LinkResult, retry, Tickets } from './DiscordAccess';
+import { DiscordOAuth } from './DiscordOAuth';
 import crypto from 'crypto';
 import {
   Client,
@@ -9,6 +11,13 @@ import {
   Partials,
   VoiceState,
 } from 'discord.js';
+
+import TelegramBot from 'node-telegram-bot-api';
+import { DiscordRepository } from '../repositories/DiscordRepository';
+import { UserRepository } from '../repositories/UserRepository';
+import { DiscordRoleSyncResult } from '../types';
+import { log } from '../utils/logger';
+import { config } from '../config';
 
 export interface PendingDiscordVerification {
   code: string;
@@ -24,13 +33,6 @@ export interface DiscordUserIdentity {
   discriminator?: string;
   avatar?: string | null;
 }
-import TelegramBot from 'node-telegram-bot-api';
-import { DiscordRepository } from '../repositories/DiscordRepository';
-import { UserRepository } from '../repositories/UserRepository';
-import { DiscordRoleSyncResult } from '../types';
-import { log } from '../utils/logger';
-import { config } from '../config';
-
 export class DiscordService {
   private client: Client;
   private discordRepo: DiscordRepository;
@@ -40,6 +42,12 @@ export class DiscordService {
   private lastVoiceNotification: number = 0;
   private lastMontanaNotification: number = 0;
   private voiceChannelCache: Map<string, number> = new Map();
+  private pendingDiscord = new Tickets<DiscordUserIdentity>();
+  private confirmation = new Tickets<{ uid: number; discord: DiscordUserIdentity }>();
+  private busy = new Set<number>();
+  private claiming = new Set<string>();
+  private absent = new Map<string, number>();
+  private oauth?: DiscordOAuth;
   private pendingVerifications: Map<string, PendingDiscordVerification> = new Map();
   private failedVerificationAttempts: Map<string, number[]> = new Map();
   private static readonly VERIFICATION_TTL_MS = 15 * 60 * 1000;
@@ -78,10 +86,10 @@ export class DiscordService {
    * Setup Discord bot event handlers
    */
   private setupEventHandlers(): void {
-    this.client.on('clientReady', async () => {
+    this.client.on('clientReady', () => {
       log.info('Discord bot connected', { tag: this.client.user?.tag });
       this.isConnected = true;
-      await this.registerVerificationCommand();
+      void this.registerVerificationCommand();
     });
 
     this.client.on('error', (error) => {
@@ -93,17 +101,21 @@ export class DiscordService {
       this.isConnected = false;
     });
 
-    this.client.on('interactionCreate', async (interaction: Interaction) => {
-      await this.handleInteraction(interaction);
+    this.client.on('guildMemberAdd', (member) => {
+      if (member.guild.id === config.discord.guildId) this.absent.delete(member.id);
     });
 
-    this.client.on('messageCreate', async (message: Message) => {
-      await this.handleVerificationMessage(message);
+    this.client.on('interactionCreate', (interaction: Interaction) => {
+      void this.handleInteraction(interaction).catch(() => log.warn('Discord interaction failed'));
+    });
+
+    this.client.on('messageCreate', (message: Message) => {
+      void this.handleVerificationMessage(message).catch(() => log.warn('Discord DM failed'));
     });
 
     // Track voice state changes
-    this.client.on('voiceStateUpdate', async (oldState, newState) => {
-      await this.handleVoiceStateUpdate(oldState, newState);
+    this.client.on('voiceStateUpdate', (oldState, newState) => {
+      void this.handleVoiceStateUpdate(oldState, newState);
     });
   }
 
@@ -114,68 +126,82 @@ export class DiscordService {
     try {
       if (!config.discord.guildId) return;
       const guild = await this.getGuild(config.discord.guildId);
-      if (!guild || !(guild as any).commands?.create) return;
+      if (!guild?.commands?.create) return;
       await guild.commands.create({
         name: 'verify',
-        description: 'Подтвердить привязку Discord аккаунта к Telegram боту Montana',
+        description: 'Открыть доступ в Montanium через Telegram',
         options: [
           {
             name: 'code',
-            description: 'Одноразовый код из Telegram бота (/discord)',
+            description: 'Если уже получил код в Telegram, вставь его сюда',
             type: 3, // ApplicationCommandOptionType.String
-            required: true,
+            required: false,
           },
         ],
       });
       log.info('Registered Discord /verify slash command');
     } catch (error) {
-      log.warn('Could not register Discord /verify slash command (DM verification remains active)', {
-        error,
-      });
+      log.warn(
+        'Could not register Discord /verify slash command (DM verification remains active)',
+        {
+          error,
+        }
+      );
     }
   }
 
   private async handleInteraction(interaction: Interaction): Promise<void> {
+    if (interaction.guildId !== config.discord.guildId || interaction.user.bot) return;
+    if (
+      !(interaction.isButton() && interaction.customId === 'montanium:connect') &&
+      !(interaction.isChatInputCommand() && interaction.commandName === 'verify')
+    )
+      return;
     try {
-      if (!interaction.isChatInputCommand?.() || interaction.commandName !== 'verify') {
+      await interaction.deferReply({ ephemeral: true });
+      const { id, username, discriminator, avatar } = interaction.user;
+      const user = { id, username, discriminator, avatar };
+      const code = interaction.isChatInputCommand() ? interaction.options.getString('code') : null;
+      if (!code) {
+        const ticket = this.pendingDiscord.issue(user);
+        await interaction.editReply({
+          content:
+            'Подтверди в Telegram, что это твой аккаунт Discord. Ссылка личная и действует 10 минут.',
+          components: [
+            {
+              type: 1,
+              components: [
+                {
+                  type: 2,
+                  style: 5,
+                  label: 'Подтвердить в Telegram',
+                  url: 'https://t.me/montana_helper_bot?start=ds_' + ticket,
+                },
+              ],
+            },
+          ],
+        });
         return;
       }
-      const code = interaction.options.getString('code', true);
-      const outcome = await this.completeVerification(code, {
-        id: interaction.user.id,
-        username: interaction.user.username,
-        discriminator: interaction.user.discriminator,
-        avatar: interaction.user.avatar,
-      });
-      await interaction.reply({
-        content: outcome.message,
-        ephemeral: true,
-      });
-    } catch (error) {
-      log.error('Failed to handle Discord verification interaction', error);
+      const result = await this.completeVerification(code, user);
+      await interaction.editReply({ content: result.message, allowedMentions: { parse: [] } });
+    } catch {
+      log.warn('Discord interaction could not be completed');
+      if (interaction.deferred) await interaction.editReply(retry.message).catch(() => undefined);
     }
   }
 
   private async handleVerificationMessage(message: Message): Promise<void> {
     try {
       if (!message?.author || message.author.bot) return;
-      const isDirectMessage = !message.guildId;
-      const botId = this.client.user?.id;
-      const isBotMentioned = Boolean(
-        botId && message.mentions?.users?.has?.(botId)
-      );
-      if (!isDirectMessage && !isBotMentioned) {
-        return;
-      }
-
-      const rawText = (message.content || '')
-        .replace(/<@!?\d+>/g, '')
-        .trim();
+      // Never accept credentials from public channels.
+      if (message.guildId) return;
+      const rawText = (message.content || '').replace(/<@!?\d+>/g, '').trim();
       const match = rawText.match(/^(?:\/?verify\s+)?(?:code:\s*)?([a-f0-9]{8})$/i);
       if (!match) {
-        if (isDirectMessage && rawText.length > 0) {
+        if (rawText.length > 0) {
           await message.reply(
-            'Чтобы привязать Discord к Telegram, запросите код командой `/discord` в Telegram-боте и отправьте сюда 8-значный код.'
+            'Открой https://t.me/montana_helper_bot?start=discord и выбери «Войти по коду». Пришли сюда только 8 символов кода.'
           );
         }
         return;
@@ -189,7 +215,8 @@ export class DiscordService {
       });
       await message.reply(outcome.message);
     } catch (error) {
-      log.error('Failed to handle Discord verification message', error);
+      log.warn('Discord direct verification failed');
+      await message.reply(retry.message).catch(() => undefined);
     }
   }
 
@@ -224,19 +251,83 @@ export class DiscordService {
     return stamps.length >= DiscordService.MAX_FAILED_ATTEMPTS;
   }
 
-  private async isTelegramUserInMainGroup(telegramId: number): Promise<boolean> {
-    if (this.bot) {
-      try {
-        const member = await this.bot.getChatMember(config.telegram.mainGroupId, telegramId);
-        return ['member', 'administrator', 'creator'].includes(member.status);
-      } catch (apiError) {
-        log.warn('Telegram API check failed, falling back to DB', {
-          telegramId,
-          error: apiError,
-        });
-      }
+  async membership(uid: number): Promise<boolean | null> {
+    if (!this.bot) return null;
+    try {
+      const m = await this.bot.getChatMember(config.telegram.mainGroupId, uid);
+      return ['member', 'administrator', 'creator'].includes(m.status);
+    } catch {
+      log.warn('Telegram membership unavailable during Discord verification');
+      return null;
     }
-    return this.userRepo.isUserInGroup(telegramId, config.telegram.mainGroupId);
+  }
+
+  async startOAuth() {
+    if (!config.discord.oauthEnabled) return;
+    try {
+      if (this.client.user && this.client.user.id !== config.discord.clientId)
+        throw new Error('Discord application mismatch');
+      const oauth = new DiscordOAuth(config.discord, (uid, user, join) =>
+        this.bind(uid, user, join)
+      );
+      await oauth.listen(config.discord.oauthPort);
+      this.oauth = oauth;
+      log.info('Discord OAuth ready');
+    } catch {
+      log.warn('Discord OAuth unavailable, using Discord confirmation or code');
+    }
+  }
+
+  oauthLink(uid: number) {
+    return this.oauth?.link(uid);
+  }
+
+  prepareConfirmation(uid: number, ticket: string) {
+    const discord = this.pendingDiscord.take(ticket);
+    if (!discord) return;
+    return { username: discord.username, key: this.confirmation.issue({ uid, discord }) };
+  }
+
+  async confirm(uid: number, key: string): Promise<LinkResult> {
+    const item = this.confirmation.get(key);
+    if (!item || item.uid !== uid) return expired;
+    this.confirmation.take(key);
+    return this.bind(uid, item.discord);
+  }
+
+  private clearAccess(uid: number) {
+    this.oauth?.revoke(uid);
+    this.confirmation.revoke((x) => x.uid === uid);
+    for (const [code, item] of this.pendingVerifications)
+      if (item.telegramId === uid) this.pendingVerifications.delete(code);
+  }
+
+  async restore(uid: number, id: string) {
+    if (this.busy.has(uid)) return false;
+    this.busy.add(uid);
+    try {
+      const link = await this.discordRepo.findByTelegramId(uid);
+      if (link?.discord_id !== id || !(await this.membership(uid))) return false;
+      return await this.addRole(id, config.discord.memberRoleId);
+    } finally {
+      this.busy.delete(uid);
+    }
+  }
+
+  async unlink(uid: number, expectedId: string) {
+    if (this.busy.has(uid)) return false;
+    this.busy.add(uid);
+    try {
+      const link = await this.discordRepo.findByTelegramId(uid);
+      if (!link || link.discord_id !== expectedId) return false;
+      const state = await this.accessState(link.discord_id);
+      if (state === 'unknown' || (state === 'ready' && !(await this.deactivateOldLink(uid))))
+        return false;
+      this.clearAccess(uid);
+      return await this.discordRepo.deleteByTelegramId(uid);
+    } finally {
+      this.busy.delete(uid);
+    }
   }
 
   /**
@@ -245,14 +336,23 @@ export class DiscordService {
   issueVerificationCode(
     telegramId: number,
     chatId: number,
-    expectedDiscordUsername?: string
-  ): { code: string; expiresInMinutes: number } {
+    expectedDiscordUsername?: string,
+    renew = false
+  ): { code: string; expiresInMinutes: number; reused: boolean } {
     const now = Date.now();
     this.cleanupExpiredVerifications(now);
 
-    // Replace any previous pending code for this Telegram user
+    const cleanExpected = expectedDiscordUsername?.trim().replace(/^@/, '') || undefined;
+    // Keep an active code on repeated taps. Only a deliberate change replaces it.
     for (const [existingCode, entry] of this.pendingVerifications.entries()) {
       if (entry.telegramId === telegramId) {
+        if (!renew && entry.expectedUsername === cleanExpected) {
+          return {
+            code: existingCode,
+            reused: true,
+            expiresInMinutes: Math.ceil((entry.expiresAt - now) / 60000),
+          };
+        }
         this.pendingVerifications.delete(existingCode);
       }
     }
@@ -269,7 +369,6 @@ export class DiscordService {
       code = crypto.randomBytes(4).toString('hex').toUpperCase();
     }
 
-    const cleanExpected = expectedDiscordUsername?.trim().replace(/^@/, '') || undefined;
     this.pendingVerifications.set(code, {
       code,
       telegramId,
@@ -281,6 +380,7 @@ export class DiscordService {
     return {
       code,
       expiresInMinutes: Math.round(DiscordService.VERIFICATION_TTL_MS / 60000),
+      reused: false,
     };
   }
 
@@ -290,14 +390,15 @@ export class DiscordService {
   async completeVerification(
     rawCode: string,
     discordUser: DiscordUserIdentity
-  ): Promise<{ ok: boolean; message: string }> {
+  ): Promise<LinkResult> {
     const now = Date.now();
     this.cleanupExpiredVerifications(now);
 
     if (this.isRateLimitedForVerification(discordUser.id, now)) {
       return {
         ok: false,
-        message: '❌ Слишком много неверных попыток. Подождите 15 минут и запросите новый код в Telegram.',
+        message:
+          '❌ Слишком много неверных попыток. Подождите 15 минут и запросите новый код в Telegram.',
       };
     }
 
@@ -312,7 +413,7 @@ export class DiscordService {
       this.recordFailedAttempt(discordUser.id, now);
       return {
         ok: false,
-        message: '❌ Неверный формат кода. Введите 8-значный код из Telegram бота.',
+        message: '❌ Неверный формат кода. Вставь 8 символов из Telegram, включая буквы.',
       };
     }
 
@@ -322,7 +423,8 @@ export class DiscordService {
       this.recordFailedAttempt(discordUser.id, now);
       return {
         ok: false,
-        message: '❌ Код не найден или истёк. Запросите новый код командой `/discord` в Telegram.',
+        message:
+          '❌ Код устарел или уже использован. Открой /discord в Telegram и выбери «Войти по коду».',
       };
     }
 
@@ -331,103 +433,131 @@ export class DiscordService {
       discordUser.username.toLowerCase() !== challenge.expectedUsername.toLowerCase()
     ) {
       this.recordFailedAttempt(discordUser.id, now);
-      log.warn('Discord verification username mismatch', {
-        telegramId: challenge.telegramId,
-        expectedUsername: challenge.expectedUsername,
-        actualDiscordId: discordUser.id,
-        actualUsername: discordUser.username,
+      log.warn('Discord verification username mismatch');
+      return {
+        ok: false,
+        message:
+          'Этот код привязан к другому имени. Проверь аккаунт в Discord или запроси новый код без ника.',
+      };
+    }
+    // Reserve synchronously before any asynchronous I/O. Failed writes leave the code usable.
+    const result = await this.bind(challenge.telegramId, discordUser, undefined, challenge);
+    if (result.ok) this.failedVerificationAttempts.delete(discordUser.id);
+    return result;
+  }
+
+  private async bind(
+    uid: number,
+    user: DiscordUserIdentity,
+    join?: () => Promise<boolean>,
+    challenge?: PendingDiscordVerification
+  ): Promise<LinkResult> {
+    if (this.busy.has(uid) || this.claiming.has(user.id))
+      return {
+        ok: false,
+        message: 'Подключение уже идёт. Проверь статус в Telegram через несколько секунд.',
+      };
+    this.busy.add(uid);
+    this.claiming.add(user.id);
+    const method = join ? 'oauth' : challenge ? 'code' : 'discord';
+    let stage = 'membership';
+    try {
+      const eligible = await this.membership(uid);
+      if (eligible === null) return retry;
+      if (!eligible)
+        return {
+          ok: false,
+          message:
+            'Вступи в закрытый Telegram-канал Montanium с аккаунта, с которого оплачивал клуб, и повтори вход.',
+        };
+      stage = 'ownership';
+      const [existing, owner] = await Promise.all([
+        this.discordRepo.findByTelegramId(uid),
+        this.discordRepo.findByDiscordId(user.id),
+      ]);
+      if (owner && Number(owner.telegram_id) !== uid)
+        return {
+          ok: false,
+          message:
+            'Этот Discord уже привязан к другому Telegram. Сначала отвяжи его в том аккаунте.',
+        };
+      if (existing && existing.discord_id !== user.id)
+        return {
+          ok: false,
+          message:
+            'У тебя уже подключён другой Discord. Открой /discord в Telegram и выбери «Сменить или отвязать аккаунт».',
+        };
+      stage = 'profile';
+      await this.userRepo.ensureDiscordUser(uid);
+      stage = 'join';
+      if (join && !(await join()))
+        return {
+          ok: false,
+          message:
+            'Discord не добавил тебя на сервер. Вернись в Telegram, выбери «Войти по коду» и открой приглашение на сервер.',
+        };
+      stage = 'member';
+      const member = await this.getMember(user.id);
+      if (!member)
+        return {
+          ok: false,
+          message: 'Сначала войди на сервер Montanium ' + invite() + ' и повтори подтверждение.',
+        };
+      if (
+        challenge &&
+        (this.pendingVerifications.get(challenge.code) !== challenge ||
+          challenge.expiresAt <= Date.now())
+      )
+        return expired;
+      stage = 'save';
+      await this.discordRepo.upsert({
+        telegram_id: uid,
+        discord_id: user.id,
+        discord_username: user.username,
+        discord_discriminator: user.discriminator || '0',
+        discord_avatar: user.avatar || undefined,
+        guild_id: config.discord.guildId,
+        last_discord_change: new Date(),
       });
-      return {
-        ok: false,
-        message: `❌ Этот код был запрошен для Discord пользователя ${challenge.expectedUsername}.`,
-      };
-    }
-
-    const existingDiscordLink = await this.discordRepo.findByDiscordId(discordUser.id);
-    if (existingDiscordLink && Number(existingDiscordLink.telegram_id) !== challenge.telegramId) {
-      return {
-        ok: false,
-        message: '❌ Этот Discord аккаунт уже привязан к другому Telegram аккаунту.',
-      };
-    }
-
-    const member = await this.getMember(discordUser.id);
-    if (!member) {
-      return {
-        ok: false,
-        message: '❌ Сначала вступите на Discord сервер Montana, затем повторите подтверждение.',
-      };
-    }
-
-    const isInMainGroup = await this.isTelegramUserInMainGroup(challenge.telegramId);
-    if (!isInMainGroup) {
-      this.pendingVerifications.delete(normalized);
-      return {
-        ok: false,
-        message: '❌ Для привязки Discord необходимо быть участником основной Telegram группы Montana.',
-      };
-    }
-
-    // Consume single-use challenge before mutating links/roles
-    this.pendingVerifications.delete(normalized);
-    this.failedVerificationAttempts.delete(discordUser.id);
-
-    const existingTelegramLink = await this.discordRepo.findByTelegramId(challenge.telegramId);
-    if (existingTelegramLink && existingTelegramLink.discord_id !== discordUser.id) {
-      await this.deactivateOldLink(challenge.telegramId);
-      log.info('Replacing old Discord link after ownership verification', {
-        telegramId: challenge.telegramId,
-        oldDiscordId: existingTelegramLink.discord_id,
-        newDiscordId: discordUser.id,
+      this.clearAccess(uid);
+      this.pendingDiscord.revoke((x) => x.id === user.id);
+      this.confirmation.revoke((x) => x.discord.id === user.id);
+      stage = 'role';
+      const roleAdded =
+        !!config.discord.memberRoleId &&
+        (member.roles.cache?.has(config.discord.memberRoleId) ||
+          (await this.addRole(user.id, config.discord.memberRoleId)));
+      log.info('Discord account linked with ownership proof', {
+        telegramId: uid,
+        discordId: user.id,
+        roleAdded,
+        method,
       });
+      const message = roleAdded
+        ? 'Готово! Открой #гигачат в Montanium и поздоровайся с ребятами.'
+        : 'Discord привязан, но доступ пока не выдан. Через минуту нажми «Проверить доступ» в Telegram.';
+      if (this.bot)
+        await this.bot
+          .sendMessage(uid, message, {
+            reply_markup: {
+              inline_keyboard: [
+                [
+                  roleAdded
+                    ? { text: 'Открыть #гигачат', url: chatUrl() }
+                    : { text: 'Проверить доступ', callback_data: 'discord_link' },
+                ],
+              ],
+            },
+          })
+          .catch(() => log.warn('Discord confirmation delivery failed'));
+      return { ok: true, message, roleAdded };
+    } catch {
+      log.warn('Discord link could not be completed', { telegramId: uid, method, stage });
+      return retry;
+    } finally {
+      this.busy.delete(uid);
+      this.claiming.delete(user.id);
     }
-
-    await this.discordRepo.upsert({
-      telegram_id: challenge.telegramId,
-      discord_id: discordUser.id,
-      discord_username: discordUser.username,
-      discord_discriminator: discordUser.discriminator || '0',
-      discord_avatar: discordUser.avatar || undefined,
-      guild_id: config.discord.guildId,
-      last_discord_change: new Date(),
-    });
-
-    const roleAdded = config.discord.memberRoleId
-      ? await this.addRole(discordUser.id, config.discord.memberRoleId)
-      : false;
-
-    if (this.bot) {
-      try {
-        await this.bot.sendMessage(
-          challenge.chatId,
-          `✅ Discord аккаунт подтверждён и привязан!
-
-` +
-            `Discord: ${discordUser.username}
-` +
-            `${roleAdded ? 'Роль с доступом автоматически назначена.' : 'Привязка сохранена.'}`
-        );
-      } catch (notifyError) {
-        log.warn('Could not send Discord link confirmation to Telegram chat', {
-          telegramId: challenge.telegramId,
-          error: notifyError,
-        });
-      }
-    }
-
-    log.info('Discord account linked with ownership proof', {
-      telegramId: challenge.telegramId,
-      discordId: discordUser.id,
-      discordUsername: discordUser.username,
-      roleAdded,
-    });
-
-    return {
-      ok: true,
-      message: `✅ Discord аккаунт ${discordUser.username} успешно привязан к Telegram!${
-        roleAdded ? ' Роль выдана.' : ''
-      }`,
-    };
   }
 
   /**
@@ -579,6 +709,7 @@ export class DiscordService {
    * Disconnect from Discord
    */
   async disconnect(): Promise<void> {
+    this.oauth?.close();
     if (this.client) {
       await this.client.destroy();
       this.isConnected = false;
@@ -658,25 +789,20 @@ export class DiscordService {
   /**
    * Check if user has role
    */
-  async hasRole(discordUserId: string, roleId: string): Promise<boolean> {
+  async accessState(id: string): Promise<'ready' | 'missing' | 'absent' | 'unknown'> {
     try {
-      const guildId = config.discord.guildId;
-      const guild = await this.getGuild(guildId);
-
-      if (!guild) {
-        return false;
-      }
-
-      const member = await guild.members.fetch(discordUserId);
-      if (!member) {
-        return false;
-      }
-
-      return member.roles.cache.has(roleId);
-    } catch (error) {
-      log.error('Failed to check Discord role', { discordUserId, roleId, error });
-      return false;
+      const member = await this.getMember(id);
+      if (!member) return 'absent';
+      return member.roles.cache.has(config.discord.memberRoleId) ? 'ready' : 'missing';
+    } catch {
+      return 'unknown';
     }
+  }
+
+  async hasRole(id: string, role: string): Promise<boolean | null> {
+    if ((this.absent.get(id) ?? 0) > Date.now()) return null;
+    const member = await this.getMember(id);
+    return member ? member.roles.cache.has(role) : null;
   }
 
   /**
@@ -711,61 +837,53 @@ export class DiscordService {
 
       for (const link of links) {
         try {
-          // Check if user is still in Montana main group using REAL Telegram API check
-          let isInMainGroup = false;
-          if (this.bot) {
-            try {
-              const member = await this.bot.getChatMember(
-                config.telegram.mainGroupId,
-                link.telegram_id
-              );
-              isInMainGroup = ['member', 'administrator', 'creator'].includes(member.status);
-            } catch (apiError) {
-              // If Telegram API fails, fallback to DB check (but log warning)
-              log.warn('Telegram API check failed, falling back to DB', {
-                telegramId: link.telegram_id,
-                error: apiError,
-              });
-              isInMainGroup = await this.userRepo.isUserInGroup(
-                link.telegram_id,
-                config.telegram.mainGroupId
-              );
-            }
-          } else {
-            // No Telegram bot available, use DB check
-            isInMainGroup = await this.userRepo.isUserInGroup(
-              link.telegram_id,
-              config.telegram.mainGroupId
-            );
+          const uid = Number(link.telegram_id);
+          if (this.busy.has(uid) || (this.absent.get(link.discord_id) ?? 0) > Date.now()) continue;
+          const isInMainGroup = this.bot
+            ? await this.membership(uid)
+            : await this.userRepo.isUserInGroup(uid, config.telegram.mainGroupId);
+          if (isInMainGroup === null) {
+            result.errors++;
+            continue;
           }
-
           const hasRole = await this.hasRole(link.discord_id, roleId);
-
-          if (isInMainGroup && !hasRole) {
-            // Add role
-            const added = await this.addRole(link.discord_id, roleId);
-            if (added) {
-              result.added++;
-              log.info('Added Discord role during sync', {
+          if (hasRole === null || hasRole === isInMainGroup || this.busy.has(uid)) continue;
+          this.busy.add(uid);
+          try {
+            // A user could have switched accounts since the initial batch was read.
+            if (
+              this.bot &&
+              (await this.discordRepo.findByTelegramId(uid))?.discord_id !== link.discord_id
+            )
+              continue;
+            if (isInMainGroup && !hasRole) {
+              // Add role
+              const added = await this.addRole(link.discord_id, roleId);
+              if (added) {
+                result.added++;
+                log.info('Added Discord role during sync', {
+                  telegramId: link.telegram_id,
+                  discordId: link.discord_id,
+                });
+              } else {
+                result.errors++;
+              }
+            } else if (!isInMainGroup && hasRole) {
+              // Remove role - but ONLY if we're confident user is not in main group
+              log.warn('User not in main group, removing Discord role', {
                 telegramId: link.telegram_id,
                 discordId: link.discord_id,
+                discordUsername: link.discord_username,
               });
-            } else {
-              result.errors++;
+              const removed = await this.removeRole(link.discord_id, roleId);
+              if (removed) {
+                result.removed++;
+              } else {
+                result.errors++;
+              }
             }
-          } else if (!isInMainGroup && hasRole) {
-            // Remove role - but ONLY if we're confident user is not in main group
-            log.warn('User not in main group, removing Discord role', {
-              telegramId: link.telegram_id,
-              discordId: link.discord_id,
-              discordUsername: link.discord_username,
-            });
-            const removed = await this.removeRole(link.discord_id, roleId);
-            if (removed) {
-              result.removed++;
-            } else {
-              result.errors++;
-            }
+          } finally {
+            this.busy.delete(uid);
           }
         } catch (error) {
           log.error('Failed to sync Discord role for user', {
@@ -795,19 +913,18 @@ export class DiscordService {
    * Get member info
    */
   async getMember(discordUserId: string): Promise<GuildMember | null> {
+    const guild = await this.getGuild(config.discord.guildId);
+    if (!guild) throw new Error('Guild unavailable');
     try {
-      const guildId = config.discord.guildId;
-      const guild = await this.getGuild(guildId);
-
-      if (!guild) {
-        return null;
-      }
-
-      const member = await guild.members.fetch(discordUserId);
+      const member = await guild.members.fetch({ user: discordUserId, force: true });
+      this.absent.delete(discordUserId);
       return member;
     } catch (error) {
-      log.error('Failed to fetch Discord member', { discordUserId, error });
-      return null;
+      if ((error as { code?: number }).code === 10007) {
+        this.absent.set(discordUserId, Date.now() + 60 * 60 * 1000);
+        return null;
+      }
+      throw error;
     }
   }
 

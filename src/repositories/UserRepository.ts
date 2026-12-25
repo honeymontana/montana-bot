@@ -4,6 +4,13 @@ import { log } from '../utils/logger';
 import { PoolClient } from 'pg';
 
 export class UserRepository {
+  async ensureDiscordUser(id: number): Promise<void> {
+    await query(
+      'INSERT INTO users (id, is_bot) VALUES ($1, false) ON CONFLICT (id) DO NOTHING',
+      [id]
+    );
+  }
+
   async findById(id: number): Promise<User | null> {
     const result = await query('SELECT * FROM users WHERE id = $1', [id]);
     return result.rows[0] || null;
