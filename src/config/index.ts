@@ -22,6 +22,12 @@ const configSchema = Joi.object({
   TELEGRAM_API_HASH: Joi.string().optional().allow(''),
   TELEGRAM_PHONE_NUMBER: Joi.string().optional().allow(''),
   TELEGRAM_SESSION_STRING: Joi.string().optional().allow('').default(''),
+  DISCORD_OAUTH_ENABLED: Joi.boolean().default(false),
+  DISCORD_OAUTH_PORT: Joi.number().port().default(8787),
+  DISCORD_CLIENT_ID: Joi.string().allow('').default(''),
+  DISCORD_CLIENT_SECRET: Joi.string().allow('').default(''),
+  DISCORD_REDIRECT_URI: Joi.string().allow('').default(''),
+  DISCORD_CHAT_CHANNEL_ID: Joi.string().pattern(/^[0-9]{15,22}$/).allow('').default(''),
   DISCORD_ENABLED: Joi.boolean().default(false),
   DISCORD_BOT_TOKEN: Joi.string().optional().default(''),
   DISCORD_GUILD_ID: Joi.string().optional().default(''),
@@ -95,14 +101,15 @@ const configSchema = Joi.object({
 });
 
 // Validate environment variables
-const { error, value: envVars } = configSchema.validate(process.env, {
+const validation = configSchema.validate(process.env, {
   allowUnknown: true,
   abortEarly: false,
 });
 
-if (error) {
-  throw new Error(`Config validation error: ${error.message}`);
+if (validation.error) {
+  throw new Error(`Config validation error: ${validation.error.message}`);
 }
+const envVars = validation.value as Record<string, unknown>;
 
 // Security: Never log token values or metadata
 // Bot token validation happens in Joi schema above
@@ -145,7 +152,7 @@ export const config = {
     mainGroupId: envVars.MAIN_GROUP_ID as string,
     checkIntervalMinutes: envVars.CHECK_INTERVAL_MINUTES as number,
     adminIds: envVars.ADMIN_IDS
-      ? envVars.ADMIN_IDS.split(',').map((id: string) => parseInt(id.trim()))
+      ? (envVars.ADMIN_IDS as string).split(',').map((id: string) => parseInt(id.trim()))
       : [],
     testMode: envVars.TEST_MODE as boolean,
     apiId: envVars.TELEGRAM_API_ID as number | undefined,
@@ -159,6 +166,12 @@ export const config = {
     format: envVars.NODE_ENV === 'production' ? 'json' : 'pretty',
   },
   discord: {
+    oauthEnabled: envVars.DISCORD_OAUTH_ENABLED as boolean,
+    oauthPort: envVars.DISCORD_OAUTH_PORT as number,
+    clientId: envVars.DISCORD_CLIENT_ID as string,
+    clientSecret: envVars.DISCORD_CLIENT_SECRET as string,
+    redirectUri: envVars.DISCORD_REDIRECT_URI as string,
+    chatChannelId: envVars.DISCORD_CHAT_CHANNEL_ID as string,
     enabled: envVars.DISCORD_ENABLED as boolean,
     botToken: envVars.DISCORD_BOT_TOKEN as string,
     guildId: envVars.DISCORD_GUILD_ID as string,

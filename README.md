@@ -16,26 +16,11 @@ Telegram бот для автоматического управления до�
 - ✅ Покрытие тестами основных компонентов
 - ✅ **Discord интеграция** - синхронизация доступа к Discord серверу на основе Telegram членства
 
-## Discord интеграция
+## Доступ в Discord
 
-Бот поддерживает интеграцию с Discord для автоматической синхронизации доступа:
+Открой [Helper Bot](https://t.me/montana_helper_bot?start=discord) и подтверди вход через Discord. Если уже на сервере, нажми «Получить доступ» в #welcome и подтверди свой аккаунт в Telegram. Вход по коду остаётся запасным вариантом.
 
-### Возможности
-
-- 🔗 **Привязка Discord аккаунтов** через OAuth2
-- 🎭 **Автоматическое управление ролями** на основе членства в Montana
-- 🔄 **Синхронизация доступа** - роль добавляется/убирается автоматически
-- 🔐 **Безопасная отвязка аккаунтов** с автоматическим снятием ролей
-- ✨ **Переподключение аккаунтов** - старая привязка автоматически удаляется
-
-### Как это работает
-
-1. Пользователь использует команду `/linkdiscord` в боте
-2. Бот отправляет OAuth2 ссылку для авторизации в Discord
-3. После авторизации аккаунты связываются в базе данных
-4. Если пользователь в Montana - автоматически получает роль на Discord сервере
-5. При выходе из Montana - роль автоматически снимается (без кика с сервера)
-6. При возврате в Montana - роль возвращается автоматически
+Команда `/discord` проверяет членство в Montanium и доступ к закрытым каналам. Перед сменой аккаунта нужно подтвердить отвязку старого.
 
 ## Требования
 
@@ -136,7 +121,7 @@ npm run dev
 
 - `/start` - Начать работу с ботом
 - `/status` - Проверить статус подписки
-- `/linkdiscord` - Привязать Discord аккаунт (если Discord интеграция включена)
+- `/discord` — подключить Discord или проверить доступ
 - `/unlinkdiscord` - Отвязать Discord аккаунт
 - `/discordstatus` - Проверить статус Discord привязки
 
@@ -150,72 +135,9 @@ npm run dev
 - `/syncgroup` - Синхронизировать администраторов группы
 - `/fullsync` - Полная синхронизация ВСЕХ участников (MTProto API)
 
-## Настройка Discord интеграции
+## Настройка Discord
 
-Discord интеграция является опциональной. Для её включения:
-
-### 1. Создание Discord приложения
-
-1. Перейдите на [Discord Developer Portal](https://discord.com/developers/applications)
-2. Нажмите "New Application" и дайте ей имя
-3. Перейдите в раздел "Bot" и создайте бота
-4. Скопируйте Bot Token
-5. Включите следующие Privileged Gateway Intents:
-   - Server Members Intent
-   - Presence Intent
-
-### 2. Настройка OAuth2
-
-1. Перейдите в раздел "OAuth2" → "General"
-2. Добавьте Redirect URI: `http://your-server.com:3000/auth/discord/callback`
-3. Скопируйте Client ID и Client Secret
-
-### 3. Добавление бота на сервер
-
-1. Перейдите в "OAuth2" → "URL Generator"
-2. Выберите scopes: `bot`, `identify`, `guilds.join`
-3. Выберите Bot Permissions: `Manage Roles`
-4. Скопируйте сгенерированную ссылку и добавьте бота на сервер
-
-### 4. Создание роли для Montana участников
-
-1. Создайте роль на вашем Discord сервере (например, "Montana Member")
-2. Скопируйте ID роли (включите Developer Mode в Discord → ПКМ на роль → Copy ID)
-3. Убедитесь, что роль бота выше роли Montana Member в иерархии
-
-### 5. Настройка переменных окружения
-
-Добавьте в `.env`:
-
-```env
-# Discord Integration
-DISCORD_ENABLED=true
-DISCORD_BOT_TOKEN=your_discord_bot_token
-DISCORD_CLIENT_ID=your_client_id
-DISCORD_CLIENT_SECRET=your_client_secret
-DISCORD_GUILD_ID=your_server_id
-DISCORD_MEMBER_ROLE_ID=your_role_id
-DISCORD_REDIRECT_URI=http://your-server.com:3000/auth/discord/callback
-OAUTH_PORT=3000
-```
-
-### 6. Запуск миграции
-
-```bash
-# Если используете Docker
-docker-compose exec bot npm run migration:run
-
-# Локально
-npm run migration:run
-```
-
-### 7. Проверка работы
-
-1. Запустите бота
-2. Отправьте `/linkdiscord` боту в личные сообщения
-3. Перейдите по ссылке и авторизуйтесь
-4. Проверьте `/discordstatus` - должна показаться информация о привязке
-5. Проверьте что роль добавлена на Discord сервере
+[Подключение, OAuth2 и публикация в #welcome](DISCORD_SETUP.md)
 
 ## Тестовый режим
 
@@ -289,7 +211,7 @@ montana-tg-bot/
 │   ├── services/          # Бизнес-логика
 │   │   ├── MembershipService.ts
 │   │   ├── DiscordService.ts     # Discord бот
-│   │   └── DiscordOAuthServer.ts # OAuth2 сервер
+│   │   └── DiscordOAuth.ts # OAuth2 сервер
 │   ├── types/             # TypeScript типы
 │   │   └── index.ts
 │   ├── utils/             # Утилиты

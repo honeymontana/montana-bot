@@ -1,3 +1,4 @@
+import type { QueryResult } from 'pg';
 import { query } from '../database/connection';
 import { DiscordLink } from '../types';
 import { log } from '../utils/logger';
@@ -7,19 +8,9 @@ export class DiscordRepository {
    * Find Discord link by Telegram ID
    */
   async findByTelegramId(telegramId: number): Promise<DiscordLink | null> {
-    log.info('🔍 DEBUG: Searching discord_links', {
+    const result = (await query('SELECT * FROM discord_links WHERE telegram_id = $1', [
       telegramId,
-      telegramIdType: typeof telegramId,
-    });
-
-    const result = await query('SELECT * FROM discord_links WHERE telegram_id = $1', [telegramId]);
-
-    log.info('🔍 DEBUG: discord_links query result', {
-      telegramId,
-      rowCount: result.rowCount,
-      hasRows: result.rows.length > 0,
-      firstRow: result.rows[0] || null,
-    });
+    ])) as QueryResult<DiscordLink>;
 
     return result.rows[0] || null;
   }
@@ -28,7 +19,9 @@ export class DiscordRepository {
    * Find Discord link by Discord ID
    */
   async findByDiscordId(discordId: string): Promise<DiscordLink | null> {
-    const result = await query('SELECT * FROM discord_links WHERE discord_id = $1', [discordId]);
+    const result = (await query('SELECT * FROM discord_links WHERE discord_id = $1', [
+      discordId,
+    ])) as QueryResult<DiscordLink>;
     return result.rows[0] || null;
   }
 
@@ -36,10 +29,10 @@ export class DiscordRepository {
    * Find Discord link by Discord username
    */
   async findByDiscordUsername(username: string): Promise<DiscordLink | null> {
-    const result = await query(
+    const result = (await query(
       'SELECT * FROM discord_links WHERE LOWER(discord_username) = LOWER($1)',
       [username]
-    );
+    )) as QueryResult<DiscordLink>;
     return result.rows[0] || null;
   }
 
@@ -47,20 +40,7 @@ export class DiscordRepository {
    * Create or update Discord link
    */
   async upsert(link: Partial<DiscordLink>): Promise<DiscordLink> {
-    // If telegram_id already linked to another discord account, remove old link
-    if (link.telegram_id) {
-      const existing = await this.findByTelegramId(link.telegram_id);
-      if (existing && existing.discord_id !== link.discord_id) {
-        await this.deleteByTelegramId(link.telegram_id);
-        log.info('Removed old Discord link for Telegram user', {
-          telegramId: link.telegram_id,
-          oldDiscordId: existing.discord_id,
-          newDiscordId: link.discord_id,
-        });
-      }
-    }
-
-    const result = await query(
+    const result = (await query(
       `INSERT INTO discord_links (
         telegram_id, discord_id, discord_username,
         discord_discriminator, discord_avatar, guild_id, last_discord_change
@@ -74,6 +54,7 @@ export class DiscordRepository {
           guild_id = EXCLUDED.guild_id,
           last_discord_change = EXCLUDED.last_discord_change,
           updated_at = CURRENT_TIMESTAMP
+      WHERE discord_links.discord_id = EXCLUDED.discord_id
       RETURNING *`,
       [
         link.telegram_id,
@@ -84,8 +65,9 @@ export class DiscordRepository {
         link.guild_id || process.env.DISCORD_GUILD_ID || '',
         link.last_discord_change || null,
       ]
-    );
+    )) as QueryResult<DiscordLink>;
 
+    if (!result.rows[0]) throw new Error('Unlink the existing Discord account first');
     log.info('Discord link created/updated', {
       telegramId: link.telegram_id,
       discordId: link.discord_id,
@@ -98,33 +80,39 @@ export class DiscordRepository {
    * Delete Discord link by Telegram ID
    */
   async deleteByTelegramId(telegramId: number): Promise<boolean> {
-    const result = await query('DELETE FROM discord_links WHERE telegram_id = $1', [telegramId]);
+    const result = (await query('DELETE FROM discord_links WHERE telegram_id = $1', [
+      telegramId,
+    ])) as QueryResult;
 
-    if (result.rowCount > 0) {
+    if ((result.rowCount ?? 0) > 0) {
       log.info('Discord link deleted', { telegramId });
     }
 
-    return result.rowCount > 0;
+    return (result.rowCount ?? 0) > 0;
   }
 
   /**
    * Delete Discord link by Discord ID
    */
   async deleteByDiscordId(discordId: string): Promise<boolean> {
-    const result = await query('DELETE FROM discord_links WHERE discord_id = $1', [discordId]);
+    const result = (await query('DELETE FROM discord_links WHERE discord_id = $1', [
+      discordId,
+    ])) as QueryResult;
 
-    if (result.rowCount > 0) {
+    if ((result.rowCount ?? 0) > 0) {
       log.info('Discord link deleted', { discordId });
     }
 
-    return result.rowCount > 0;
+    return (result.rowCount ?? 0) > 0;
   }
 
   /**
    * Get all Discord links for a specific guild
    */
   async findByGuildId(guildId: string): Promise<DiscordLink[]> {
-    const result = await query('SELECT * FROM discord_links WHERE guild_id = $1', [guildId]);
+    const result = (await query('SELECT * FROM discord_links WHERE guild_id = $1', [
+      guildId,
+    ])) as QueryResult<DiscordLink>;
     return result.rows;
   }
 
@@ -132,7 +120,7 @@ export class DiscordRepository {
    * Get all Discord links
    */
   async findAll(): Promise<DiscordLink[]> {
-    const result = await query('SELECT * FROM discord_links');
+    const result = (await query('SELECT * FROM discord_links')) as QueryResult<DiscordLink>;
     return result.rows;
   }
 
@@ -140,7 +128,9 @@ export class DiscordRepository {
    * Check if Telegram user is linked to Discord
    */
   async isLinked(telegramId: number): Promise<boolean> {
-    const result = await query('SELECT 1 FROM discord_links WHERE telegram_id = $1', [telegramId]);
-    return result.rowCount > 0;
+    const result = (await query('SELECT 1 FROM discord_links WHERE telegram_id = $1', [
+      telegramId,
+    ])) as QueryResult;
+    return (result.rowCount ?? 0) > 0;
   }
 }

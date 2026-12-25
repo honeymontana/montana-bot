@@ -23,8 +23,8 @@
     },
     "discord_section": "Discord интеграция:",
     "discord_commands": {
-      "linkdiscord": "🔗 /linkdiscord - Привязать Discord через OAuth",
-      "setdiscord": "🔗 /setdiscord - Привязать Discord ID вручную",
+      "linkdiscord": "🔗 /discord — Подключить Discord или проверить доступ",
+      "setdiscord": "На сервере нажми «Получить доступ» в #welcome и подтверди свой аккаунт в Telegram.",
       "unlinkdiscord": "❌ /unlinkdiscord - Отвязать Discord аккаунт",
       "discordstatus": "📊 /discordstatus - Статус Discord привязки"
     },
