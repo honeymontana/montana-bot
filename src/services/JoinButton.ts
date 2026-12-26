@@ -1,3 +1,5 @@
+import { MONTANIUM_COPY_DEFAULTS } from './montaniumCopyDefaults';
+import { currentOfferCopy } from './MontaniumFreeLessonCopy';
 import * as fs from 'fs';
 import TelegramBot from 'node-telegram-bot-api';
 import { log } from '../utils/logger';
@@ -20,20 +22,8 @@ export interface JoinButtonSettings {
 
 type JoinBot = Pick<TelegramBot, 'sendMessage'>;
 
-export const JOIN_DEFAULT_TEXT = `Обычно перед оплатой любого IT-клуба в голове крутится один немой вопрос: «Окей, спишутся деньги, а внутри не окажется очередной мёртвый канал со свалкой старых ссылок?»
-
-Montanium живёт и растёт уже больше двух лет. В ту же минуту, как проходит оплата в Tribute, бот автоматически выдаёт тебе доступ ко всей начинке:
-• Курс по базе Python с нуля: 20+ плотных уроков по 10–20 минут уже открыты (к концу декабря будут все 30). Никаких кубиков «переменная это коробочка»: с первых минут работаем в терминале, разбираем байты, память и живой код
-• Курсы 2027 года внутри этого же клуба: следом за Python выходят Linux (командная строка и инструменты разработчика) и язык Си
-• Двухлетняя библиотека из 15+ моих гайдов: деньги, английский с ИИ, вайбкодинг, медийка в 2 частях, нетворкинг, продуктивность и поиск заказов в IT до 18 лет
-• Записи закрытых эфиров (включая стрим с Владом Теном), живой чат и Discord, где разбирают конкретно твой код, когда ты застрял
-
-По экономике до 31 декабря расклад такой:
-• 3 месяца: 2290р (с 1 января 2990р). Спокойно хватит, чтобы пройти всю базу Python на практике и проверить формат в деле
-• Навсегда: 4900р (с 1 января 9900р). По деньгам это буквально два продления по три месяца, только платишь один раз и забираешь вечный доступ сразу ко всем будущим модулям по Linux и Си без доплат
-
-Выбирай тариф в Tribute по кнопке ниже. Если не проходит зарубежная карта, нужна оплата криптой или остался вопрос перед входом, просто напиши его ответным сообщением прямо в этот чат.`;
-export const JOIN_BUTTON_TEXT = 'Перейти к оплате в Tribute';
+export const JOIN_DEFAULT_TEXT = MONTANIUM_COPY_DEFAULTS['montanium-advent'].join;
+export const JOIN_BUTTON_TEXT = MONTANIUM_COPY_DEFAULTS['montanium-advent'].buttons.payment;
 /** A double tap should not send the link twice. */
 const REPEAT_WINDOW_MS = 5 * 1000;
 
@@ -68,7 +58,7 @@ export class JoinButton {
     const buttonText = copyStore.hasRemote('montanium-advent')
       ? copyStore.advent().buttons.payment
       : JOIN_BUTTON_TEXT;
-    await this.bot.sendMessage(chatId, this.text(), {
+    await this.bot.sendMessage(chatId, currentOfferCopy(this.text(), now), {
       disable_web_page_preview: true,
       reply_markup: { inline_keyboard: [[{ text: buttonText, url: this.settings.url }]] },
     });

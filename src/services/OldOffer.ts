@@ -293,12 +293,8 @@ export function render(
           'бро, привет',
           history,
           'рад, что ты был со мной))',
-          'сейчас у Montanium жёсткий камбэк: весь декабрь адвент, первый модуль курса Python с нуля уже открыт, дальше новый урок почти каждый день',
-          'плюс стримы два раза в неделю, чат и камбэк дискорда',
-          'впереди много интересного, и я хочу, чтобы ты снова был со мной',
+          'в Montanium уже есть уроки по базе Python, гайды, записи стримов, чат и Discord',
           `поэтому специально для тебя: Montanium навсегда за ${rub(prices.old)} вместо ${rub(prices.publicForever)}`,
-          'платишь один раз, и доступ остаётся навсегда, без продлений',
-          'такой цены больше не будет никогда, реально',
           `действует до ${moscowDay(rules.oldDeadline)} включительно`,
         ].join('\n\n'),
         button: {
@@ -312,7 +308,7 @@ export function render(
       if (foreverClosed(rules, now)) return { text: januaryOfferText(now.getTime()), price: null };
       const pub = publicPrices(rules);
       return {
-        text: `оффер для олдов закончился ${moscowDay(rules.oldDeadline)}(\n\nно зайти можно и сейчас: ${pub.text}`,
+        text: `оффер для олдов закончился ${moscowDay(rules.oldDeadline)}(\n\n${pub.text}`,
         button: { text: cfg.join_button, url: links.public },
         price: pub.price,
       };
@@ -321,9 +317,8 @@ export function render(
       const months = decision.months ?? 3;
       return {
         text: [
-          `йоу, вижу, ты со мной уже ${months} ${monthsWord(months)}, это уважение))`,
-          `чем дольше ты со мной, тем дешевле навсегда, и для тебя это ${rub(prices.loyal)} вместо ${rub(prices.publicForever)}`,
-          'платишь один раз, и доступ остаётся навсегда, без продлений',
+          `вижу, ты со мной уже ${months} ${monthsWord(months)}, это уважение))`,
+          `для тебя Montanium навсегда за ${rub(prices.loyal)} вместо ${rub(prices.publicForever)}`,
           'после оплаты отключи месячную в Tribute, чтобы она больше не списывалась',
           `действует до ${moscowDay(rules.foreverDeadline)}`,
         ].join('\n\n'),
@@ -337,9 +332,8 @@ export function render(
     case 'monthly_recent':
       return {
         text: [
-          'йоу, рад, что ты со мной))',
-          `чем дольше ты со мной, тем дешевле навсегда, и для тебя это ${rub(prices.loyalRecent)} вместо ${rub(prices.publicForever)}`,
-          'платишь один раз, и доступ остаётся навсегда, без продлений',
+          'рад, что ты со мной))',
+          `для тебя Montanium навсегда за ${rub(prices.loyalRecent)} вместо ${rub(prices.publicForever)}`,
           'после оплаты отключи месячную в Tribute, чтобы она больше не списывалась',
           `действует до ${moscowDay(rules.foreverDeadline)}`,
         ].join('\n\n'),
@@ -358,9 +352,9 @@ export function render(
       const kind = decision.period === 'halfyearly' ? 'полугодовая' : 'годовая';
       return {
         text: [
-          `йоу, вижу, у тебя оплачена ${kind}, огромное уважение))`,
-          'для тебя апгрейд бесплатно: доступ к Montanium теперь навсегда, ничего платить не нужно',
-          'до конца оплаченного срока всё работает как обычно, а перед продлением я напомню его отключить',
+          `вижу, у тебя оплачена ${kind}, огромное уважение))`,
+          'теперь у тебя Montanium навсегда, доплачивать не нужно',
+          'напомню отключить продление до следующего списания',
         ].join('\n\n'),
         price: 0,
       };
@@ -381,7 +375,7 @@ export function render(
       if (foreverClosed(rules, now)) return { text: januaryOfferText(now.getTime()), price: null };
       const pub = publicPrices(rules);
       return {
-        text: `этот оффер для тех, кто уже был со мной, а тебя я среди них не нашёл(\n\nно заходи и так: ${pub.text}`,
+        text: `не нашёл у тебя прошлой подписки(\n\n${pub.text}`,
         button: { text: cfg.join_button, url: links.public },
         price: pub.price,
       };
@@ -403,7 +397,7 @@ export function reminderButtonText(): string {
 /** Sent before a yearly or halfyearly renewal: access is forever now. */
 export function reminderText(period: string, expireAt: Date): string {
   const kind = period === 'halfyearly' ? 'полугодовой' : 'годовой';
-  return `йоу, напоминаю: ${moscowDay(expireAt)} у тебя продление ${kind}\n\nдоступ у тебя и так навсегда, так что продление можно отключить`;
+  return `напоминаю: ${moscowDay(expireAt)} у тебя продление ${kind}\n\nдоступ у тебя и так навсегда, так что продление можно отключить`;
 }
 
 /** Labels for the admin summary, in the order of the rules */

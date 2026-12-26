@@ -108,7 +108,7 @@ describe('OldOfferService /old', () => {
     await service.handle(42, 42);
 
     expect(store.saveGrant).toHaveBeenCalledWith(yearly, 'old');
-    expect(sendMessage.mock.calls[0][1]).toMatch(/^йоу, вижу, у тебя оплачена годовая/);
+    expect(sendMessage.mock.calls[0][1]).toMatch(/^вижу, у тебя оплачена годовая/);
     expect(sendMessage.mock.calls[0][2].reply_markup).toBeUndefined();
     expect(store.logShown).toHaveBeenCalledWith(42, 'yearly', 0, null);
     expect(getChatMember).not.toHaveBeenCalled();
@@ -118,7 +118,7 @@ describe('OldOfferService /old', () => {
     const { service, sendMessage, store, getChatMember } = setup({ records: null });
     await service.handle(42, 42);
     expect(sendMessage.mock.calls[0][1]).toBe(
-      'не получилось проверить твою подписку, попробуй через пару минут'
+      'не получилось проверить доступ\n\nпопробуй ещё раз через пару минут'
     );
     expect(store.logShown).toHaveBeenCalledWith(42, 'error', null, 'tribute');
     expect(getChatMember).not.toHaveBeenCalled();
@@ -156,7 +156,7 @@ describe('OldOfferService /old', () => {
     ] as Array<Partial<TelegramBot.ChatMember>>) {
       const { service, store, sendMessage } = setup({ member });
       await service.handle(42, 42);
-      expect(sendMessage.mock.calls[0][1]).toMatch(/^ты уже внутри/);
+      expect(sendMessage.mock.calls[0][1]).toMatch(/^ты уже в Montanium/);
       expect(store.rememberMember).toHaveBeenCalledWith(42, 'channel');
       expect(store.wasMember).not.toHaveBeenCalled();
     }
@@ -169,7 +169,7 @@ describe('OldOfferService /old', () => {
       links: { ...links, loyal: '' },
     });
     await service.handle(42, 42);
-    expect(sendMessage.mock.calls[0][1]).toMatch(/^ты уже внутри/);
+    expect(sendMessage.mock.calls[0][1]).toMatch(/^ты уже в Montanium/);
     expect(store.logShown).toHaveBeenCalledWith(42, 'inside', null, 'no_link');
   });
 
@@ -224,7 +224,7 @@ describe('OldOfferService forever grants and reminders', () => {
 
     const [chatId, text, options] = sendMessage.mock.calls[0];
     expect(chatId).toBe(42);
-    expect(text).toMatch(/^йоу, напоминаю: 12 декабря у тебя продление годовой/);
+    expect(text).toMatch(/^напоминаю: 12 декабря у тебя продление годовой/);
     expect(options.reply_markup.inline_keyboard).toEqual([
       [{ text: 'Открыть подписку', url: due.link }],
     ]);

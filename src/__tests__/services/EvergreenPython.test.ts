@@ -85,9 +85,9 @@ withPostgres('Evergreen Python in PostgreSQL', () => {
     await course.continue(lead, 'zero', 40, false);
     expect(await repo.current(lead)).toBeUndefined();
     await course.continue(lead, 'zero', 41, true);
-    expect(bot.sendMessage).toHaveBeenLastCalledWith(lead.uid, expect.stringContaining('Урок 1 из 3'),
+    expect(bot.sendMessage).toHaveBeenLastCalledWith(lead.uid, expect.stringContaining('1 из 3. зачем'),
       expect.objectContaining({ reply_markup: { inline_keyboard: [[{
-        text: 'Смотреть урок 1', callback_data: `e:${lead.enrollment}:eg_watch1`,
+        text: 'Включить урок 1', callback_data: `e:${lead.enrollment}:eg_watch1`,
       }]] } }));
 
     move(10 * minute);
@@ -99,7 +99,7 @@ withPostgres('Evergreen Python in PostgreSQL', () => {
       caption: 'Урок 1 из 3',
       protect_content: true,
       reply_markup: { inline_keyboard: [[{
-        text: 'Следующая часть (урок 2) →', callback_data: `e:${lead.enrollment}:eg_watch2`,
+        text: 'Дальше · урок 2', callback_data: `e:${lead.enrollment}:eg_watch2`,
       }]] },
     });
 
@@ -113,12 +113,12 @@ withPostgres('Evergreen Python in PostgreSQL', () => {
     await course.tick(() => true);
     await course.video(lead, 3);
     expect(bot.copyMessage).toHaveBeenLastCalledWith(lead.uid, '-123', 12, expect.objectContaining({
-      caption: expect.stringContaining('Урок 3 из 3. Полная лестница от нуля до Linux и Си'),
+      caption: expect.stringContaining('3 из 3. как я бы учился'),
       protect_content: true,
       reply_markup: { inline_keyboard: [
-        [{ text: 'Забрать PDF с задачами и промптом', callback_data: `e:${lead.enrollment}:give_pdf_bonus` }],
-        [{ text: 'Смотреть урок из Montanium (8 мин)', callback_data: `e:${lead.enrollment}:eg_watch_sample` }],
-        [{ text: 'Вступить в Montanium', callback_data: `e:${lead.enrollment}:join` }],
+        [{ text: 'Урок из Montanium · 8 минут', callback_data: `e:${lead.enrollment}:eg_watch_sample` }],
+        [{ text: 'Забрать задачи · PDF', callback_data: `e:${lead.enrollment}:give_pdf_bonus` }],
+        [{ text: 'Тарифы и вход в Montanium', callback_data: `e:${lead.enrollment}:join` }],
       ] },
     }));
     move(25 * minute);
@@ -206,7 +206,7 @@ withPostgres('Evergreen Python in PostgreSQL', () => {
     await course.start(lead);
     await course.video(lead, 3);
     expect(bot.copyMessage).not.toHaveBeenCalled();
-    expect(bot.sendMessage).toHaveBeenLastCalledWith(lead.uid, expect.stringContaining('Обновляю видео'), {});
+    expect(bot.sendMessage).toHaveBeenLastCalledWith(lead.uid, expect.stringContaining('пока обновляю третье видео'), {});
     await course.report();
     expect(hooks.report).not.toHaveBeenCalled();
   });

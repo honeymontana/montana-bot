@@ -137,7 +137,8 @@ export interface AdventCopyConfig {
   touches: Record<
     'J1' | 'J2' | 'D1' | 'D2' | 'D3' | 'D4' | 'L1' | 'B1' | 'B2' | 'B2_work' | 'B2_school',
     AdventTouchConfig
-  >;
+  > &
+    Partial<Record<'FL2' | 'EGD5' | 'EG0', AdventTouchConfig>>;
   buttons: {
     payment: string;
     payment_url: string;
@@ -457,6 +458,15 @@ function sanitizeAdvent(raw: unknown, base: AdventCopyConfig): AdventCopyConfig 
     };
   }
 
+  // Older revisions have no overrides. Keep their inherited copy on rollback.
+  for (const key of ['FL2', 'EGD5', 'EG0'] as const) {
+    const item = touchesRaw[key];
+    if (!isObj(item)) continue;
+    const media = key === 'FL2';
+    const text = validStr(item.text, '', media ? 850 : 4096, true);
+    const label = validStr(item.label, '', 64, true);
+    if (text && label) touches[key] = { text, label, media };
+  }
   return {
     title: validStr(raw.title, base.title, 200),
     join: validStr(raw.join, base.join, 4096, true),

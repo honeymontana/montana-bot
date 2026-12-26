@@ -136,7 +136,7 @@ describe('DynamicCopyStore & CrmBridge live funnel copy sync', () => {
     expect(lessonCaption()).toBe('Обновлённый caption 4900р');
     expect(courseWelcome()).toBe('Новый старт мини-курса {{name}}');
     expect(courseButtons().begin).toBe('Поехали в мини-курс');
-    expect(courseButtons().watch_template).toBe('Смотреть урок {{lesson}}');
+    expect(courseButtons().watch_template).toBe('Включить урок {{lesson}}');
     expect(paymentUrl()).toBe('https://t.me/tribute/app?startapp=sWi7');
     expect(adventTimings().d1_hours).toBe(12);
     expect(adventTimings().d2_hours).toBe(72);

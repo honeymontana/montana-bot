@@ -242,12 +242,8 @@ describe('render', () => {
       'бро, привет\n\n' +
         'вижу, что ты уже покупал подписку на моё сообщество\n\n' +
         'рад, что ты был со мной))\n\n' +
-        'сейчас у Montanium жёсткий камбэк: весь декабрь адвент, первый модуль курса Python с нуля уже открыт, дальше новый урок почти каждый день\n\n' +
-        'плюс стримы два раза в неделю, чат и камбэк дискорда\n\n' +
-        'впереди много интересного, и я хочу, чтобы ты снова был со мной\n\n' +
+        'в Montanium уже есть уроки по базе Python, гайды, записи стримов, чат и Discord\n\n' +
         'поэтому специально для тебя: Montanium навсегда за 1799р вместо 4900р\n\n' +
-        'платишь один раз, и доступ остаётся навсегда, без продлений\n\n' +
-        'такой цены больше не будет никогда, реально\n\n' +
         'действует до 5 декабря включительно'
     );
     expect(message.button).toEqual({ text: 'Забрать навсегда за 1799р', url: links.old });
@@ -261,7 +257,7 @@ describe('render', () => {
     const december = render({ case: 'old_ended' }, links, rules, new Date('2026-12-10T12:00:00Z'));
     expect(december.text).toBe(
       'оффер для олдов закончился 5 декабря(\n\n' +
-        'но зайти можно и сейчас: 3 месяца за 2290р или навсегда за 4900р до 31 декабря. с 1 января навсегда будет стоить 9900р'
+        '3 месяца за 2290р или навсегда за 4900р до 31 декабря. с 1 января навсегда будет стоить 9900р'
     );
     expect(december.button).toEqual({ text: 'Зайти в Montanium', url: links.public });
     expect(december.price).toBe(4900);
@@ -280,18 +276,17 @@ describe('render', () => {
   it('writes the monthly offers', () => {
     const long = render({ case: 'monthly_long', months: 22 }, links, rules, NOW);
     expect(long.text).toBe(
-      'йоу, вижу, ты со мной уже 22 месяца, это уважение))\n\n' +
-        'чем дольше ты со мной, тем дешевле навсегда, и для тебя это 1799р вместо 4900р\n\n' +
-        'платишь один раз, и доступ остаётся навсегда, без продлений\n\n' +
+      'вижу, ты со мной уже 22 месяца, это уважение))\n\n' +
+        'для тебя Montanium навсегда за 1799р вместо 4900р\n\n' +
         'после оплаты отключи месячную в Tribute, чтобы она больше не списывалась\n\n' +
         'действует до 31 декабря'
     );
     expect(long.button).toEqual({ text: 'Навсегда за 1799р', url: links.loyal });
 
     const recent = render({ case: 'monthly_recent' }, links, rules, NOW);
-    expect(recent.text.split('\n\n')[0]).toBe('йоу, рад, что ты со мной))');
+    expect(recent.text.split('\n\n')[0]).toBe('рад, что ты со мной))');
     expect(recent.text.split('\n\n')[1]).toBe(
-      'чем дольше ты со мной, тем дешевле навсегда, и для тебя это 3990р вместо 4900р'
+      'для тебя Montanium навсегда за 3990р вместо 4900р'
     );
     expect(recent.button).toEqual({ text: 'Навсегда за 3990р', url: links.loyalRecent });
     expect(recent.price).toBe(3990);
@@ -306,13 +301,13 @@ describe('render', () => {
   it('writes the free upgrade, forever, inside, not found and error answers', () => {
     expect(render({ case: 'yearly', period: 'yearly' }, links, rules, NOW)).toEqual({
       text:
-        'йоу, вижу, у тебя оплачена годовая, огромное уважение))\n\n' +
-        'для тебя апгрейд бесплатно: доступ к Montanium теперь навсегда, ничего платить не нужно\n\n' +
-        'до конца оплаченного срока всё работает как обычно, а перед продлением я напомню его отключить',
+        'вижу, у тебя оплачена годовая, огромное уважение))\n\n' +
+        'теперь у тебя Montanium навсегда, доплачивать не нужно\n\n' +
+        'напомню отключить продление до следующего списания',
       price: 0,
     });
     expect(render({ case: 'yearly', period: 'halfyearly' }, links, rules, NOW).text).toMatch(
-      /^йоу, вижу, у тебя оплачена полугодовая,/
+      /^вижу, у тебя оплачена полугодовая,/
     );
     expect(render({ case: 'forever' }, links, rules, NOW).text).toBe(
       'у тебя уже навсегда, красавчик))\n\nвсё открыто, докупать ничего не нужно'
@@ -322,26 +317,26 @@ describe('render', () => {
         'у тебя ещё висит месячная, отключи её в Tribute, чтобы не списывалась'
     );
     expect(render({ case: 'inside' }, links, rules, NOW).text).toBe(
-      'ты уже внутри, у тебя всё открыто))\n\nдокупать ничего не нужно, enjoy'
+      'ты уже в Montanium, докупать ничего не нужно)'
     );
     const notFound = render({ case: 'not_found' }, links, rules, NOW);
     expect(notFound.text).toBe(
-      'этот оффер для тех, кто уже был со мной, а тебя я среди них не нашёл(\n\n' +
-        'но заходи и так: 3 месяца за 2290р или навсегда за 4900р до 31 декабря. с 1 января навсегда будет стоить 9900р'
+      'не нашёл у тебя прошлой подписки(\n\n' +
+        '3 месяца за 2290р или навсегда за 4900р до 31 декабря. с 1 января навсегда будет стоить 9900р'
     );
     expect(notFound.button).toEqual({ text: 'Зайти в Montanium', url: links.public });
     expect(render({ case: 'not_found' }, links, rules, new Date('2027-01-02T00:00:00Z')).text).toBe(
       'с 1 января Montanium навсегда стоит 9900р'
     );
     expect(render({ case: 'error' }, links, rules, NOW)).toEqual({
-      text: 'не получилось проверить твою подписку, попробуй через пару минут',
+      text: 'не получилось проверить доступ\n\nпопробуй ещё раз через пару минут',
       price: null,
     });
   });
 
   it('writes the renewal reminder', () => {
     expect(reminderText('yearly', new Date('2027-02-10T09:00:00Z'))).toBe(
-      'йоу, напоминаю: 10 февраля у тебя продление годовой\n\n' +
+      'напоминаю: 10 февраля у тебя продление годовой\n\n' +
         'доступ у тебя и так навсегда, так что продление можно отключить'
     );
     expect(reminderText('halfyearly', new Date('2027-03-03T09:00:00Z'))).toMatch(
