@@ -1,3 +1,4 @@
+import { MONTANIUM_COPY_DEFAULTS } from './montaniumCopyDefaults';
 import { copyStore } from './DynamicCopyStore';
 import { januaryStart, nameText, offerEnd, Segment } from './MontaniumCopy';
 
@@ -28,32 +29,11 @@ export function lessonSource(text: string | undefined): LessonEntrySource | null
   return LESSON_ENTRY_SOURCES.find(source => source === command[1]) ?? null;
 }
 
-export const LESSON_CAPTION = `Лови один из первых уроков курса по базе Python прямо из Montanium (8 минут).
-
-Выложил как есть, чтобы ты увидел мой стиль объяснения. На уроке разбираем терминал, байты, типы и REPL.
-
-Если заходит такая подача, внутри уже лежат 20+ уроков по Python. Дальше пойдут Linux, инструменты разработчика и Си. Плюс мои гайды, чат и Discord.`;
-
-export const EXISTING_LESSON_INVITE = `Йоу, {{name}}! Многие спрашивали, как вообще выглядят уроки внутри Montanium, чтобы не брать кота в мешке.
-
-Выложил один из первых уроков курса по базе Python прямо сюда в бот бесплатно. Восемь минут про терминал, байты, типы и REPL. Посмотри и сам оцени подачу.`;
-
-export const PDF_LESSON_INVITE = `{{name}}, знаю судьбу 90% полезных файлов в Телеграме: открыл, пробежал глазами за десять секунд, закинул в «Избранное» и пошёл смотреть двадцатый ролик на Ютубе про вкат в айти. Мозгу приятно, будто ты при деле, а по факту ноль движения.
-
-Сделай сегодня один короткий эксперимент на 10 минут: возьми любую задачу первого уровня из PDF, закрой все нейронки, напиши эти десять строк кода руками и прогони их через промпт проверки из файла. Голова включится сильнее, чем за неделю просмотра чужих разборов.
-
-И чтобы ты сразу увидел на деле, как должна объясняться база без вузовской духоты, открыл тебе реальный 8-минутный урок прямо изнутри Montanium: с первых минут лезем в терминал, устройство байтов в памяти, типы данных и живой REPL.`;
-
-export const LESSON_QUESTIONS = {
-  segment: {
-    text: 'Открою урок через пару секунд, сначала два коротких вопроса, чтобы понимать, кто ко мне приходит.\n\n1 из 2. Какой вариант про тебя?',
-    options: [['school', 'Учусь в школе'], ['uni', 'Учусь в вузе/колледже'], ['work', 'Работаю']],
-  },
-  experience: {
-    text: '2 из 2. Какой у тебя сейчас опыт с кодом?',
-    options: [['zero', 'Начинаю с нуля'], ['tried', 'Уже пробовал кодить'], ['projects', 'Уже пишу проекты']],
-  },
-} as const;
+const defaults = MONTANIUM_COPY_DEFAULTS['montanium-free-lesson'];
+export const LESSON_CAPTION = defaults.lesson_caption;
+export const EXISTING_LESSON_INVITE = defaults.existing_lesson_invite;
+export const PDF_LESSON_INVITE = defaults.pdf_lesson_invite;
+export const LESSON_QUESTIONS = defaults.questions;
 
 export function lessonCaption(): string {
   return copyStore.freeLesson().lesson_caption;
@@ -96,27 +76,24 @@ export function lessonPrices(now: number): string {
   return prices.january;
 }
 
-function capitalizeLeading(text: string): string {
-  return text ? text.charAt(0).toUpperCase() + text.slice(1) : text;
-}
-
 export function lessonOffer(segment: Segment, name: string | null, now: number): string {
   const offers = copyStore.freeLesson().offers;
-  return currentOfferCopy(capitalizeLeading(nameText(offers[segment ?? 'work'], name)), now);
+  return currentOfferCopy(nameText(offers[segment ?? 'work'], name), now);
 }
 
 export function existingLessonPing(now: number, name: string | null = null): string {
-  return currentOfferCopy(capitalizeLeading(nameText(copyStore.freeLesson().existing_lesson_ping, name)), now);
+  return currentOfferCopy(nameText(copyStore.freeLesson().existing_lesson_ping, name), now);
 }
 
 export function practiceFollowup(name: string | null, hadPdf: boolean, now: number): string {
   const practice = copyStore.freeLesson().practice;
   const opening = hadPdf ? practice.opening_had_pdf : practice.opening_sent_pdf;
-  return nameText(`{{name}}, ${opening}\n\n${practice.body}\n\n${lessonPrices(now)}`, name);
+  return currentOfferCopy(nameText(`{{name}}, ${opening}\n\n${practice.body}`, name), now);
 }
 
 export function currentOfferCopy(text: string, now: number): string {
-  if (now < offerEnd()) return text;
+  // The new price replaces an existing offer. Educational copy has no price footer.
+  if (now < offerEnd() || !/4900р|2290р|9900р/.test(text)) return text;
   const paragraphs = text.split(/\n\n/).filter(paragraph => !/4900р|2290р|9900р/.test(paragraph));
   return [...paragraphs, lessonPrices(now)].join('\n\n');
 }

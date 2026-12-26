@@ -71,7 +71,8 @@ describe('General /start menu and club callbacks', () => {
         getUserGroups,
       },
       membershipService: { checkMainGroupMembership },
-      campaign: { opt, hasCourse: true, menuJoin },
+      pendingNicknameInput: new Map(),
+      campaign: { opt, hasCourse: true, hasFreeLesson: true, menuJoin },
       materials: { isRequestStart: jest.fn().mockReturnValue(false) },
       oldOffer: { handle: oldHandle },
       join: null,
@@ -99,15 +100,28 @@ describe('General /start menu and club callbacks', () => {
     expect(sendMessage).toHaveBeenCalledTimes(1);
     const [chatId, text, options] = sendMessage.mock.calls[0];
     expect(chatId).toBe(42);
-    expect(text).toContain('Привет! Это бот Honey Montana');
-    expect(text).toContain('бесплатные материалы');
+    expect(text).toContain('это Монтана');
+    expect(text).toContain('один урок');
     const callbacks = options.reply_markup.inline_keyboard.flat().map((b: TelegramBot.InlineKeyboardButton) => b.callback_data);
     expect(callbacks).toEqual([
+      'menu_sample',
       'menu_course',
       'menu_materials',
       'menu_join',
+      'menu_question',
       'menu_club',
     ]);
+  });
+
+  it('takes private questions from the site and menu without resetting opt-out or sending a sale', async () => {
+    const { botInstance, sendMessage, opt, menuJoin } = setupBot(false);
+    await botInstance.handleStart(startMsg(), 'question');
+    await botInstance.handleCallbackQuery(callbackFromMenu('menu_question', 42, 'Nick'));
+    await botInstance.handleStart({ ...startMsg(), chat: { id: -10, type: 'group', title: 'Group' } }, 'question');
+    expect(sendMessage).toHaveBeenCalledTimes(2);
+    expect(sendMessage).toHaveBeenCalledWith(42, expect.stringContaining('напиши свой вопрос'));
+    expect(opt).not.toHaveBeenCalled();
+    expect(menuJoin).not.toHaveBeenCalled();
   });
 
   it('shows active Montanium club members their active status and club actions up front', async () => {
@@ -116,7 +130,7 @@ describe('General /start menu and club callbacks', () => {
 
     expect(sendMessage).toHaveBeenCalledTimes(1);
     const [, text, options] = sendMessage.mock.calls[0];
-    expect(text).toContain('Подписка на закрытый клуб Montanium активна');
+    expect(text).toContain('ты уже в Montanium');
     const callbacks = options.reply_markup.inline_keyboard.flat().map((b: TelegramBot.InlineKeyboardButton) => b.callback_data);
     expect(callbacks).toContain('menu_status');
     expect(callbacks).toContain('menu_course');
@@ -268,10 +282,10 @@ describe('General /start menu and club callbacks', () => {
     expect(answerCallbackQuery).toHaveBeenCalledWith('cb-99');
     expect(sendMessage).toHaveBeenCalledWith(
       42,
-      expect.stringContaining('бесплатный мини-курс из трёх коротких уроков'),
+      expect.stringContaining('рассказал в трёх видео'),
       expect.objectContaining({
         reply_markup: {
-          inline_keyboard: [[{ text: 'Начать мини-курс', callback_data: `e:${enrollmentId}:eg_begin` }]],
+          inline_keyboard: [[{ text: 'Начать бесплатно', callback_data: `e:${enrollmentId}:eg_begin` }]],
         },
       })
     );

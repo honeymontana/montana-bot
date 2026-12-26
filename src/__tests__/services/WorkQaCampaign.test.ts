@@ -40,14 +40,14 @@ function setup(excluded = new Set<number>()) {
   return { campaign, repo, bot, status, access, stop };
 }
 
-it('sends the approved opening and records the confirmed message ID', async () => {
+it('sends the configured opening and records the confirmed message ID', async () => {
   const { campaign, bot, repo } = setup();
   await campaign.tick();
   expect(bot.sendMessage).toHaveBeenCalledWith(
     uid,
-    expect.stringMatching(/^Когда у тебя уже есть основная работа, счета и график 5\/2/),
+    expect.stringMatching(/^бро, а ты вообще представляешь, чем тестировщик занимается/),
     expect.objectContaining({ reply_markup: { inline_keyboard: [[{
-      text: 'Открыть первый урок по QA', url: 'https://t.me/montanaitbot?start=qa_work_intro',
+      text: 'Посмотреть рабочий день в QA', url: 'https://t.me/montanaitbot?start=qa_work_intro',
     }]] } })
   );
   expect(repo.confirmed).toHaveBeenCalledWith(job, new Date(now), new Date(now), 501);

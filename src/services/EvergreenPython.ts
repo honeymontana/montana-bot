@@ -54,8 +54,8 @@ function nextPart(lead: CourseLead, nextLesson: CourseLesson) {
 function lesson3Buttons(lead: CourseLead): TelegramBot.InlineKeyboardButton[][] {
   const buttons = courseButtons();
   return [
-    [button(lead, buttons.pdf, 'give_pdf_bonus')],
     [button(lead, buttons.sample, 'eg_watch_sample')],
+    [button(lead, buttons.pdf, 'give_pdf_bonus')],
     [button(lead, buttons.join, 'join')],
   ];
 }

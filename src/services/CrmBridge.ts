@@ -41,7 +41,7 @@ type BridgeBot = Pick<TelegramBot, 'processUpdate' | 'answerCallbackQuery'>;
 export interface BridgeActions {
   accepts(update: TelegramBot.Update): boolean;
   prepare?(update: TelegramBot.Update): TelegramBot.Update;
-  handle(update: TelegramBot.Update, reply: unknown): Promise<void>;
+  handle(update: TelegramBot.Update, reply: unknown, original?: TelegramBot.Update): Promise<void>;
 }
 
 export type CopyBundleResult =
@@ -314,7 +314,11 @@ export function attachCrmBridge(
           if (update.callback_query && !outbound.callback_query) {
             await Promise.resolve(bot.answerCallbackQuery(update.callback_query.id)).catch(() => {});
           }
-          if (managed) await actions?.handle(outbound, reply);
+          if (managed) {
+            if (outbound !== update && outbound.callback_query)
+              await actions?.handle(outbound, reply, update);
+            else await actions?.handle(outbound, reply);
+          }
           return;
         }
         if (update.callback_query) {

@@ -463,12 +463,25 @@ export class MontanaBot {
     }
   }
 
+  private async askQuestion(chatId: number): Promise<void> {
+    this.pendingNicknameInput.delete(chatId);
+    await this.bot.sendMessage(
+      chatId,
+      'напиши свой вопрос прямо сюда)\n\nесли дело в оплате, расскажи, на каком шаге застрял. если деньги уже списались, повторно платить не нужно\n\nномер карты и коды из смс не присылай'
+    );
+  }
+
   private async handleStart(msg: TelegramBot.Message, deepLinkParam?: string): Promise<void> {
     const chatId = msg.chat.id;
     const userId = msg.from?.id;
 
     if (!userId) return;
 
+    if (deepLinkParam === 'question') {
+      if (msg.chat.type === 'private' && chatId === userId && !msg.from?.is_bot)
+        await this.askQuestion(chatId);
+      return;
+    }
     if (
       deepLinkParam === 'discord' ||
       deepLinkParam === 'linkdiscord' ||
@@ -551,17 +564,11 @@ export class MontanaBot {
     const offerAvailable = !isInMainGroup && (!this.campaign || Date.now() < offerEnd());
     const menu = copyStore.common().menu;
     if (fromQa) {
-      const welcome = isInMainGroup ? menu.qa_welcome_member : menu.qa_welcome;
-      const options = offerAvailable
-        ? {
-            reply_markup: {
-              inline_keyboard: [
-                [{ text: menu.qa_conditions_button, url: config.telegram.subscriptionUrl }],
-              ],
-            },
-          }
-        : undefined;
-      await this.bot.sendMessage(chatId, welcome, options);
+      // Without an acknowledged lesson enrollment never redirect a minor to payment.
+      const welcome = isInMainGroup
+        ? menu.qa_welcome_member
+        : 'урок пока недоступен, попробуй открыть его чуть позже';
+      await this.bot.sendMessage(chatId, welcome, undefined);
       return;
     }
 
@@ -589,7 +596,14 @@ export class MontanaBot {
         menuButtons.push([{ text: '💎 Тариф «Навсегда» для участников', callback_data: 'menu_old' }]);
       }
     } else {
-      welcomeMessage = menu.guest_welcome;
+      welcomeMessage = this.campaign?.hasFreeLesson
+        ? menu.guest_welcome
+        : 'привет) это Монтана, выбирай, что открыть';
+      if (this.campaign?.hasFreeLesson) {
+        menuButtons.push([
+          { text: copyStore.egPython().buttons.sample, callback_data: 'menu_sample' },
+        ]);
+      }
 
       if (this.campaign?.hasCourse) {
         menuButtons.push([
@@ -610,6 +624,7 @@ export class MontanaBot {
           { text: menu.guest_join_button, url: config.telegram.subscriptionUrl },
         ]);
       }
+      menuButtons.push([{ text: 'Задать вопрос', callback_data: 'menu_question' }]);
       const clubExtras = [
         'чаты',
         ...(config.discord.enabled ? ['Discord'] : []),
@@ -1801,6 +1816,10 @@ export class MontanaBot {
         await this.handleStatus(query.message as TelegramBot.Message, userId);
       } else if (data === 'menu_club') {
         await this.handleClubMenu(chatId, userId);
+      } else if (data === 'menu_question') {
+        if (query.message?.chat.type !== 'private' || chatId !== userId || query.from.is_bot)
+          return;
+        await this.askQuestion(chatId);
       } else if (data === 'menu_join') {
         if (query.message?.chat.type !== 'private' || chatId !== userId) return;
         const name = [query.from.first_name, query.from.last_name].filter(Boolean).join(' ').trim() || null;

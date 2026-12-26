@@ -181,7 +181,7 @@ it('opens the free lesson through one survey message and copies it only after th
   expect(campaign.accepts(start)).toBe(true);
   await campaign.handle(start, lessonAck('free_lesson_start'));
   expect(bot.sendMessage.mock.lastCall?.[2].reply_markup.inline_keyboard.map((row: { text: string }[]) => row[0].text))
-    .toEqual(['Смотреть урок бесплатно', 'Сразу зайти в Montanium']);
+    .toEqual(['Открыть бесплатный урок · 8 минут']);
   await campaign.handle(tap('free_lesson', 9), lessonAck('free_lesson'));
   await campaign.handle(tap('fl_segment.work', 10), lessonAck('fl_segment.work', { segment: 'work' }));
   expect(bot.editMessageText.mock.calls.map(([text, options]) => [text, options.message_id])).toEqual([
@@ -191,7 +191,7 @@ it('opens the free lesson through one survey message and copies it only after th
   await campaign.handle(tap('fl_experience.tried', 11), lessonAck('fl_experience.tried', answer));
   expect(bot.copyMessage).not.toHaveBeenCalled();
   expect(bot.sendMessage.mock.lastCall?.[2].reply_markup.inline_keyboard[1][0].text)
-    .toBe('Я подписался, открыть урок');
+    .toBe('Проверить и открыть урок');
   bot.getChatMember.mockImplementation(async (chat, user) =>
     member(user === botId ? 'administrator' : chat === publicChannel ? 'member' : 'left', user)
   );
@@ -212,7 +212,7 @@ it('accepts site_free_lesson from the Montanium landing page and opens the free 
   expect(campaign.accepts(start)).toBe(true);
   await campaign.handle(start, lessonAck('free_lesson_start', { source_funnel: 'site_free_lesson' }));
   expect(bot.sendMessage.mock.lastCall?.[2].reply_markup.inline_keyboard.map((row: { text: string }[]) => row[0].text))
-    .toEqual(['Смотреть урок бесплатно', 'Сразу зайти в Montanium']);
+    .toEqual(['Открыть бесплатный урок · 8 минут']);
 });
 
 it.each([
@@ -245,7 +245,7 @@ it('gives a member the lesson without a sales button or scheduled follow-up', as
   bot.getChatMember.mockResolvedValueOnce(member('member'));
   await campaign.handle(freeStart('yt_python_base'), lessonAck('free_lesson_start'));
   expect(bot.copyMessage).toHaveBeenCalledWith(uid, '-1002468', 37, {
-    caption: expect.stringContaining('Ты уже в клубе'), protect_content: true,
+    caption: expect.stringContaining('ты уже в клубе'), protect_content: true,
   });
   expect(MontaniumRepository.prototype.lessonDelivered).toHaveBeenCalledWith(
     expect.anything(), '8', 'none', expect.any(Date), 84
@@ -259,7 +259,7 @@ it('switches to the January prices and keeps the school link private until verif
   await campaign.handle(join, lessonAck('join', { segment: 'school' }));
   const [first, second] = [bot.sendMessage.mock.lastCall, await campaign.handle(tap('join', 43),
     lessonAck('join', { segment: 'school', school_verified: true })).then(() => bot.sendMessage.mock.lastCall)];
-  expect(first?.[1]).toContain('2990р');
+  expect(first?.[1]).toContain('2290р');
   expect(first?.[1]).toContain('9900р');
   expect(first?.[1]).toContain('2500р');
   expect(first?.[1]).not.toContain('4900р');
@@ -298,7 +298,7 @@ it('gates PDF on both the materials button and direct start, then checks again o
     reply_markup: {
       inline_keyboard: [
         [{ text: 'Подписаться на канал', url: 'https://t.me/montanium_demo' }],
-        [{ text: 'Я подписался, открыть материал', callback_data: `e:${enrollment}:verify_materials` }],
+        [{ text: 'Проверить и открыть материал', callback_data: `e:${enrollment}:verify_materials` }],
       ],
     },
   });
@@ -361,11 +361,11 @@ it('puts only the lesson button on D1 and EGD1 announcements and keeps marketing
   const { campaign, bot } = setup(OFFER_END - 60_000, false, true);
   await campaign['deliver']({ ...lead, touch: 'D1' });
   expect(bot.sendMessage.mock.lastCall?.[2].reply_markup.inline_keyboard).toEqual([
-    [{ text: 'Смотреть урок из Montanium (8 мин)', callback_data: `e:${enrollment}:free_lesson_1` }],
+    [{ text: 'Урок из Montanium · 8 минут', callback_data: `e:${enrollment}:free_lesson_1` }],
   ]);
   await campaign['deliver']({ ...lead, touch: 'EGD1', course: true });
   expect(bot.sendMessage.mock.lastCall?.[2].reply_markup.inline_keyboard).toEqual([
-    [{ text: 'Смотреть урок из Montanium (8 мин)', callback_data: `e:${enrollment}:eg_watch_sample` }],
+    [{ text: 'Урок из Montanium · 8 минут', callback_data: `e:${enrollment}:eg_watch_sample` }],
   ]);
   const paused = setup(OFFER_END - 1_000, true);
   await paused.campaign.start();
@@ -379,7 +379,7 @@ it('puts only the lesson button on D1 and EGD1 announcements and keeps marketing
 
 it('validates the canonical montanium-v10-copy.json bundle against MontaniumCopy rules', () => {
   const canonical = new MontaniumCopy(path.resolve(__dirname, '../../services/montanium-v10-copy.json'));
-  expect(canonical.join).toContain('Переменная это коробочка'.toLowerCase());
+  expect(canonical.join).toMatch(/^3 месяца за 2290р\n\nнавсегда за 4900р, с 1 января за 9900р/);
   expect(canonical.touch('D2', 'work', 'Никита').text.length).toBeLessThanOrEqual(850);
   expect(canonical.touch('B2', 'uni', 'Никита').text.length).toBeLessThanOrEqual(850);
 });
@@ -422,5 +422,107 @@ it('sends two photos with a caption and callback attached to the lessons photo',
         reply_markup: { inline_keyboard: [[joinKeyboard(lead, 'Вступить')]] },
       },
     ],
+  ]);
+});
+
+it('routes menu_sample to the verified free lesson without a second sale button', async () => {
+  const { campaign, bot } = setup(OFFER_END - 60000, false, true);
+  const event = tap('join');
+  event.callback_query!.data = 'menu_sample';
+  expect(campaign.accepts(event)).toBe(true);
+  const outbound = campaign.prepare(event);
+  expect(outbound.message?.text).toBe('/start free_lesson');
+  await campaign.handle(outbound, lessonAck('free_lesson_start', { source_funnel: 'free_lesson' }));
+  expect(bot.sendMessage.mock.lastCall?.[2].reply_markup.inline_keyboard).toEqual([
+    [{ text: expect.any(String), callback_data: `e:${enrollment}:free_lesson` }],
+  ]);
+  expect(bot.copyMessage).not.toHaveBeenCalled();
+  expect(setup().campaign.accepts(event)).toBe(false);
+});
+
+it('keeps the QA underage lesson gated and free of upsell and scheduled promotion', async () => {
+  const { campaign, bot } = setup(OFFER_END - 60000, false, true);
+  const answer = { segment: 'school', experience: 'zero', source_funnel: 'from_qa_under18' };
+  await campaign.handle(tap('free_lesson'), lessonAck('free_lesson', answer));
+  expect(bot.copyMessage).not.toHaveBeenCalled();
+  bot.getChatMember.mockImplementation(async (chat, user) =>
+    member(user === botId ? 'administrator' : chat === publicChannel ? 'member' : 'left', user));
+  await campaign.handle(tap('free_lesson_verify'), lessonAck('free_lesson_verify', answer));
+  expect(bot.copyMessage.mock.lastCall?.[3]).not.toHaveProperty('reply_markup');
+  expect(MontaniumRepository.prototype.lessonDelivered).toHaveBeenCalledWith(
+    expect.anything(), '42', 'none', expect.any(Date), 84);
+});
+
+it('reuses the main checkout from January when no separate link exists and avoids phantom modules', async () => {
+  const { campaign, bot } = setup(JANUARY_START, false, true);
+  Object.assign(campaign['freeLesson']!, { januaryPaymentUrl: '', januaryModuleUrl: '' });
+  await campaign.handle(tap('join'), lessonAck('join'));
+  const [, text, opts] = bot.sendMessage.mock.lastCall!;
+  expect(text).toContain('2290р');
+  expect(text).toContain('9900р');
+  expect(text).not.toMatch(/4900р|2990р|2500р/);
+  expect(opts.reply_markup.inline_keyboard).toEqual([
+    [{ text: expect.any(String), url: PAYMENT_URL }],
+    [{ text: 'Задать вопрос', callback_data: 'menu_question' }],
+  ]);
+});
+
+it('keeps the trial, PDF and course followups distinct with no additional scheduled sends', () => {
+  const { campaign } = setup(OFFER_END - 60000, false, true);
+  const render = (touch: 'EG0' | 'FL2' | 'EGD5' | 'D2' | 'D3') =>
+    campaign['scheduledCopy']({ ...lead, touch }, OFFER_END - 60000);
+  expect(render('FL2').media).toBe(true);
+  expect(render('FL2').text).toContain('8 минут');
+  expect(render('EGD5').text).toContain('4 уровня');
+  expect(render('EG0').text).toContain('после трёх видео');
+  expect(render('D2').text).toBe('пример');
+  expect(render('D3').text).toBe('пример');
+});
+
+it('preserves the QA restriction when CRM replies with the original free lesson attribution', async () => {
+  const { campaign, bot } = setup(OFFER_END - 60000, false, true);
+  await campaign.handle(freeStart('from_qa_under18'), lessonAck('free_lesson_start', { source_funnel: 'from_qa_under18' }));
+  const event = tap('free_lesson');
+  event.callback_query!.data = bot.sendMessage.mock.lastCall?.[2].reply_markup.inline_keyboard[0][0].callback_data;
+  expect(event.callback_query!.data).toBe(`q:${enrollment}:free_lesson`);
+  expect(campaign.accepts(event)).toBe(true);
+  const outbound = campaign.prepare(event);
+  expect(outbound.callback_query!.data).toBe(`e:${enrollment}:free_lesson`);
+  bot.getChatMember.mockImplementation(async (chat, user) =>
+    member(user === botId ? 'administrator' : chat === publicChannel ? 'member' : 'left', user));
+  await campaign.handle(outbound, lessonAck('free_lesson', { segment: 'work', experience: 'zero' }), event);
+  expect(bot.copyMessage).toHaveBeenCalledTimes(1);
+  expect(bot.copyMessage.mock.lastCall?.[3]).not.toHaveProperty('reply_markup');
+  expect(MontaniumRepository.prototype.lessonDelivered).toHaveBeenCalledWith(
+    expect.objectContaining({ source: 'from_qa_under18' }), '42', 'none', expect.any(Date), 84);
+  event.callback_query!.data = `q:${enrollment}:join`;
+  expect(campaign.accepts(event)).toBe(false);
+});
+
+it('keeps the approved payment screen short and renders job overrides across the cutoff', () => {
+  const { campaign } = setup(OFFER_END - 60000, false, true);
+  const canonical = new MontaniumCopy(path.resolve(__dirname, '../../services/montanium-v10-copy.json'));
+  Object.assign(campaign, { copy: canonical });
+  expect(canonical.join.length).toBeLessThan(260);
+  for (const touch of ['J2', 'D4', 'FL2', 'EGD5', 'EG0', 'FL1'] as const) {
+    for (const now of [OFFER_END, JANUARY_START]) {
+      const { text } = campaign['scheduledCopy']({ ...lead, touch }, now);
+      expect(text).not.toMatch(/4900р|2990р|320р|4580р|5000р|декабре|\{\{/);
+      if (touch === 'J2' || touch === 'D4') {
+        expect(text).toContain('2290р');
+        expect(text).toContain('9900р');
+        expect(text).not.toContain('полгода');
+      } else {
+        expect(text).toBe(campaign['scheduledCopy']({ ...lead, touch }, OFFER_END - 1).text);
+        expect(text).not.toMatch(/2290р|9900р/);
+      }
+    }
+  }
+  const comparison = campaign['scheduledCopy']({ ...lead, touch: 'J2' }, OFFER_END - 1).text;
+  expect(comparison).toContain('320р');
+  expect(comparison).toMatch(/с 1 января навсегда будет стоить 9900р$/);
+  expect(campaign['scheduledButtons']({ ...lead, touch: 'J1' }, 'Оплата', OFFER_END - 1)).toEqual([
+    [{ text: 'Оплата', url: PAYMENT_URL }],
+    [{ text: 'Задать вопрос', callback_data: 'menu_question' }],
   ]);
 });

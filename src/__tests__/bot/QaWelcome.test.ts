@@ -1,6 +1,5 @@
 import TelegramBot from 'node-telegram-bot-api';
 import { MontanaBot } from '../../bot/MontanaBot';
-import { config } from '../../config';
 
 function message(text: string): TelegramBot.Message {
   return {
@@ -33,17 +32,11 @@ afterEach(() => {
   jest.useRealTimers();
 });
 
-it('gives a QA visitor a club introduction and the configured Montanium link', async () => {
+it('never points an underage visitor to payment if the lesson is unavailable', async () => {
   const { helper, sendMessage, opt } = setup();
   await helper.handleStart(message('/start from_qa_under18'), 'from_qa_under18');
   expect(sendMessage).toHaveBeenCalledTimes(1);
-  expect(sendMessage).toHaveBeenCalledWith(42, expect.stringContaining('Йоу, это Монтана!'), {
-    reply_markup: {
-      inline_keyboard: [
-        [{ text: 'Посмотреть условия вступления', url: config.telegram.subscriptionUrl }],
-      ],
-    },
-  });
+  expect(sendMessage).toHaveBeenCalledWith(42, expect.stringContaining('урок пока недоступен'), undefined);
   expect(opt).not.toHaveBeenCalled();
 });
 
@@ -52,7 +45,7 @@ it('welcomes an existing member without asking them to buy access', async () => 
   await helper.handleStart(message('/start from_qa_under18'), 'from_qa_under18');
   expect(sendMessage).toHaveBeenCalledWith(
     42,
-    expect.stringContaining('У тебя уже есть доступ к Montanium'),
+    expect.stringContaining('ты уже в Montanium'),
     undefined
   );
 });
@@ -60,7 +53,7 @@ it('welcomes an existing member without asking them to buy access', async () => 
 it('keeps the ordinary start menu and campaign handling available', async () => {
   const { helper, sendMessage, opt } = setup();
   await helper.handleStart(message('/start'));
-  expect(sendMessage.mock.calls[0]?.[1]).toContain('Это бот Honey Montana');
-  expect(sendMessage.mock.calls[0]?.[1]).toContain('Выбери, что тебе нужно');
+  expect(sendMessage.mock.calls[0]?.[1]).toContain('это Монтана');
+  expect(sendMessage.mock.calls[0]?.[1]).toContain('выбирай, что открыть');
   expect(opt).toHaveBeenCalledWith(42, false);
 });
