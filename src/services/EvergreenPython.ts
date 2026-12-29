@@ -1,4 +1,4 @@
-import type TelegramBot from 'node-telegram-bot-api';
+import TelegramBot, * as BotApi from 'node-telegram-bot-api';
 import { log } from '../utils/logger';
 import { EvergreenPythonRepository } from '../repositories/EvergreenPythonRepository';
 import type { CourseDue, CourseLead } from '../repositories/EvergreenPythonRepository';
@@ -31,7 +31,7 @@ interface CourseHooks {
   report(receipt: LessonReceipt): Promise<boolean>;
 }
 
-function button(lead: CourseLead, text: string, action: string): TelegramBot.InlineKeyboardButton {
+function button(lead: CourseLead, text: string, action: string): BotApi.InlineKeyboardButton {
   return { text, callback_data: `e:${lead.enrollment}:${action}` };
 }
 
@@ -51,7 +51,7 @@ function nextPart(lead: CourseLead, nextLesson: CourseLesson) {
   );
 }
 
-function lesson3Buttons(lead: CourseLead): TelegramBot.InlineKeyboardButton[][] {
+function lesson3Buttons(lead: CourseLead): BotApi.InlineKeyboardButton[][] {
   const buttons = courseButtons();
   return [
     [button(lead, buttons.sample, 'eg_watch_sample')],
@@ -126,7 +126,7 @@ export class EvergreenPython {
     if (verifying) await this.edit(lead, messageId, courseButtons().first_lesson_opened, []);
   }
 
-  private async edit(lead: CourseLead, messageId: number, text: string, keyboard: TelegramBot.InlineKeyboardButton[][]) {
+  private async edit(lead: CourseLead, messageId: number, text: string, keyboard: BotApi.InlineKeyboardButton[][]) {
     try {
       await this.bot.editMessageText(text, {
         chat_id: lead.uid, message_id: messageId, reply_markup: { inline_keyboard: keyboard },

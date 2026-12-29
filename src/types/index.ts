@@ -1,4 +1,4 @@
-import TelegramBot from 'node-telegram-bot-api';
+import type * as BotApi from 'node-telegram-bot-api';
 
 export interface User {
   id: number;
@@ -64,17 +64,17 @@ export interface ActivityLog {
 export type BotCommand = {
   command: string;
   description: string;
-  handler: (msg: TelegramBot.Message) => Promise<void>;
+  handler: (msg: BotApi.Message) => Promise<void>;
 };
 
 export type CallbackQuery = {
   pattern: RegExp;
-  handler: (query: TelegramBot.CallbackQuery) => Promise<void>;
+  handler: (query: BotApi.CallbackQuery) => Promise<void>;
 };
 
 export interface MembershipCheckResult {
   isInMainGroup: boolean;
-  user?: TelegramBot.ChatMember;
+  user?: BotApi.ChatMember;
 }
 
 export interface UserToRemove {

@@ -1,4 +1,4 @@
-import TelegramBot from 'node-telegram-bot-api';
+import TelegramBot, * as BotApi from 'node-telegram-bot-api';
 import type { OldOfferStore } from '../../repositories/OldOfferRepository';
 import { OldOfferLinks, OldOfferRules, TributeRecord } from '../../services/OldOffer';
 import { OldOfferService, OldOfferSettings } from '../../services/OldOfferService';
@@ -40,7 +40,7 @@ function telegramError(code: number, description: string): Error {
 function setup(
   options: {
     records?: TributeRecord[] | null;
-    member?: Partial<TelegramBot.ChatMember> | Error;
+    member?: Partial<BotApi.ChatMember> | Error;
     store?: Partial<jest.Mocked<OldOfferStore>>;
     now?: Date;
     links?: OldOfferLinks;
@@ -153,7 +153,7 @@ describe('OldOfferService /old', () => {
       { status: 'member' },
       { status: 'creator' },
       { status: 'restricted', is_member: true },
-    ] as Array<Partial<TelegramBot.ChatMember>>) {
+    ] as Array<Partial<BotApi.ChatMember>>) {
       const { service, store, sendMessage } = setup({ member });
       await service.handle(42, 42);
       expect(sendMessage.mock.calls[0][1]).toMatch(/^ты уже в Montanium/);
@@ -361,5 +361,39 @@ describe('OldOfferService setup and summary', () => {
         'годовых с бесплатным навсегда: 18, напоминаний о продлении: 0',
       ].join('\n')
     );
+  });
+});
+
+describe('portal plan', () => {
+  it.each(['yearly', 'halfyearly', 'onetime'])(
+    'honors %s forever without side effects',
+    async (period) => {
+      const { service, sendMessage, store } = setup({ records: [record({ period })] });
+      expect(await service.portalPlan(42)).toEqual({ plan: 'onetime' });
+      expect(sendMessage).not.toHaveBeenCalled();
+      expect(store.saveGrant).not.toHaveBeenCalled();
+    }
+  );
+  it('keeps manual grants, excludes unrelated products and selects the latest active expiry', async () => {
+    const { service, store, tribute } = setup({
+      records: [
+        record({ subscriptionId: 99 }),
+        record({ expireAt: '2026-01-01' }),
+        record({ telegramUserId: 43 }),
+        record({ period: 'monthly', expireAt: '2026-12-10' }),
+        record({ period: 'quarterly', status: 'pre_cancelled' }),
+      ],
+    });
+    expect(await service.portalPlan(42)).toEqual({
+      plan: 'quarterly',
+      expires: Date.parse(record().expireAt) / 1000,
+      renewing: false,
+    });
+    expect(await service.portalPlan(44)).toEqual({ plan: 'none' });
+    store.hasGrant.mockResolvedValue(true);
+    tribute.recordsOf.mockClear();
+    expect(await service.portalPlan(44)).toEqual({ plan: 'onetime' });
+    expect(tribute.recordsOf).not.toHaveBeenCalled();
+    expect(await setup({ records: null }).service.portalPlan(42)).toEqual({ plan: 'unknown' });
   });
 });

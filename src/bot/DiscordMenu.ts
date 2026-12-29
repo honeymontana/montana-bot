@@ -1,4 +1,4 @@
-import TelegramBot from 'node-telegram-bot-api';
+import TelegramBot, * as BotApi from 'node-telegram-bot-api';
 import { config } from '../config';
 import { DiscordRepository } from '../repositories/DiscordRepository';
 import { DiscordService } from '../services/DiscordService';
@@ -19,11 +19,11 @@ export async function discordMenu(
   action = 'link',
   nickname?: string
 ) {
-  async function send(text: string, buttons: TelegramBot.InlineKeyboardButton[], html = false) {
+  async function send(text: string, buttons: BotApi.InlineKeyboardButton[], html = false) {
     await bot.sendMessage(uid, text, {
       ...(html ? { parse_mode: 'HTML' as const } : {}),
       protect_content: true,
-      disable_web_page_preview: true,
+      link_preview_options: { is_disabled: true },
       reply_markup: { inline_keyboard: buttons.map((b) => [b]) },
     });
   }

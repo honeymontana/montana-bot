@@ -1,7 +1,7 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import TelegramBot from 'node-telegram-bot-api';
+import TelegramBot, * as BotApi from 'node-telegram-bot-api';
 import { AxiosInstance } from 'axios';
 import { StreamMaterials, StreamMaterialsSettings } from '../../services/StreamMaterials';
 import { attachCrmBridge, CrmBridge } from '../../services/CrmBridge';
@@ -73,7 +73,7 @@ describe('StreamMaterials', () => {
     const [chatId, text, options] = sendMessage.mock.calls[0];
     expect(chatId).toBe(42);
     expect(text).toBe('вот твои материалы со стрима');
-    expect(options.reply_to_message_id).toBe(5);
+    expect(options.reply_parameters).toEqual({ message_id: 5 });
     expect(options.reply_markup.inline_keyboard[0][0]).toEqual({
       text: 'Вступить в Montanium',
       url: 'https://t.me/tribute/app?startapp=sWi7',
@@ -158,12 +158,12 @@ describe('attachCrmBridge local hook', () => {
         data: 'e:x:materials',
         from: { id: 42, is_bot: false, first_name: 'N' },
       },
-    } as TelegramBot.Update;
+    } as BotApi.Update;
     bot.processUpdate(button);
     bot.processUpdate({
       update_id: 2,
       callback_query: { ...button.callback_query!, data: 'mc_menu' },
-    } as TelegramBot.Update);
+    } as BotApi.Update);
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect(hook).toHaveBeenCalledTimes(1);

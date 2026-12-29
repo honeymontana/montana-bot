@@ -1,8 +1,10 @@
 import { discordMenu } from './DiscordMenu';
-import TelegramBot from 'node-telegram-bot-api';
+import { adminHelp, ask, cabinet, memberButtons, recheck, visibleCommands } from './PortalMenu';
+import TelegramBot, * as BotApi from 'node-telegram-bot-api';
 import { config } from '../config';
 import { log } from '../utils/logger';
 import { MembershipService } from '../services/MembershipService';
+import { PortalBridge } from '../services/PortalBridge';
 import { GroupRepository } from '../repositories/GroupRepository';
 import { UserRepository } from '../repositories/UserRepository';
 import { DiscordRepository } from '../repositories/DiscordRepository';
@@ -31,6 +33,7 @@ export class MontanaBot {
   private userRepo: UserRepository;
   private discordRepo: DiscordRepository;
   private discordService: DiscordService | null = null;
+  private portal: PortalBridge | null = null;
   private minecraftRepo: MinecraftRepository;
   private minecraftService: MinecraftService;
   /** userId -> deadline for sending a Minecraft nickname */
@@ -45,7 +48,8 @@ export class MontanaBot {
 
   constructor() {
     this.bot = new TelegramBot(config.bot.token, {
-      polling: config.bot.polling,
+      // Register handlers before consuming updates queued during a restart.
+      polling: { ...config.bot.polling, autoStart: false },
     });
 
     this.materials = StreamMaterials.fromSettings(this.bot, config.materials);
@@ -145,12 +149,31 @@ export class MontanaBot {
     // Initialize Discord integration if enabled
     await this.initializeDiscord();
 
+    // Optional on the shared host. A portal outage must not interrupt polling or funnels.
+    // The host credential opts in independently of the group-removal dry run.
+    try {
+      this.portal = PortalBridge.configured(
+        this.membershipService,
+        this.oldOffer,
+        this.discordService,
+        this.discordRepo
+      );
+      if (this.portal) {
+        await this.portal.listen();
+        log.info('Montanium portal ready');
+      }
+    } catch {
+      this.portal = null;
+      log.warn('Montanium portal unavailable');
+    }
+
     // Register event handlers
     this.registerHandlers();
 
     // Forever grants for yearly subscribers and their renewal reminders
     this.oldOffer?.start();
     await this.campaign?.start();
+    await this.bot.startPolling();
 
     // Start periodic sync
     this.startPeriodicSync();
@@ -212,7 +235,9 @@ export class MontanaBot {
   private registerHandlers(): void {
     this.bot.onText(/^\/stop(?:@montana_helper_bot)?(?:\s|$)/i, (msg) => {
       if (msg.chat.type !== 'private' || !this.campaign) return;
-      void this.campaign.opt(msg.chat.id,true).catch(()=>log.error('Montanium opt-out could not be saved'));
+      void this.campaign
+        .opt(msg.chat.id, true)
+        .catch(() => log.error('Montanium opt-out could not be saved'));
     });
     // Log all incoming messages for debugging
     this.bot.on('message', (msg) => {
@@ -228,84 +253,110 @@ export class MontanaBot {
     });
 
     // Free-text reply to the Minecraft nickname prompt
-    this.bot.on('message', async (msg) => {
+    this.bot.on('message', (msg) => {
       if (msg.chat.type !== 'private') return;
       if (!msg.text || msg.text.startsWith('/')) return;
       if (!msg.from || !this.pendingNicknameInput.has(msg.from.id)) return;
-      await this.handleNicknameInput(msg);
+      void this.handleNicknameInput(msg).catch(() => log.warn('handleNicknameInput failed'));
     });
 
     // Command: /start with deep link support
-    this.bot.onText(/^\/start(?:\s+(.+))?$/, async (msg, match) => {
-      await this.handleStart(msg, match?.[1]?.trim());
+    this.bot.onText(/^\/start(?:@montana_helper_bot)?(?:\s+(.+))?$/i, (msg, match) => {
+      void this.handleStart(msg, match?.[1]?.trim()).catch(() =>
+        log.warn('Start menu unavailable')
+      );
     });
 
     if (this.oldOffer) {
       // Command: /old - personal "forever" price for Montanium
-      this.bot.onText(/^\/old(?:@\w+)?\s*$/, (msg) => void this.handleOld(msg));
+      this.bot.onText(/^\/old(?:@montana_helper_bot)?\s*$/i, (msg) => {
+        void this.handleOld(msg).catch(() => log.warn('Old offer unavailable'));
+      });
 
       // Admin command: /oldstats
-      this.bot.onText(/^\/oldstats(?:@\w+)?\s*$/, (msg) => void this.handleOldStats(msg));
+      this.bot.onText(/^\/oldstats(?:@montana_helper_bot)?\s*$/i, (msg) => {
+        void this.handleOldStats(msg).catch(() => log.warn('Offer statistics unavailable'));
+      });
     }
 
     // Command: /help
-    this.bot.onText(/^\/help/, async (msg) => {
-      await this.handleHelp(msg);
+    this.bot.onText(/^\/help(?:@montana_helper_bot)?\s*$/i, (msg) => {
+      void this.handleHelp(msg).catch(() => log.warn('Help menu unavailable'));
+    });
+
+    this.bot.onText(/^\/app(?:@montana_helper_bot)?\s*$/i, (msg) => {
+      if (this.personal(msg)) {
+        void this.handleClubMenu(msg.chat.id, msg.chat.id).catch(() =>
+          log.warn('Portal menu unavailable')
+        );
+      }
+    });
+
+    this.bot.onText(/^\/admin(?:@montana_helper_bot)?\s*$/i, (msg) => {
+      if (!this.personal(msg) || !this.isAdmin(msg.chat.id)) return;
+      const extra = this.oldOffer ? ['', '/oldstats — сводка по персональным предложениям'] : [];
+      void this.bot
+        .sendMessage(msg.chat.id, [...adminHelp, ...extra].join('\n'))
+        .catch(() => log.warn('Admin menu unavailable'));
     });
 
     // Command: /status
-    this.bot.onText(/^\/status/, async (msg) => {
-      await this.handleStatus(msg);
+    this.bot.onText(/^\/status(?:@montana_helper_bot)?\s*$/i, (msg) => {
+      void this.handleStatus(msg).catch(() => log.warn('Status menu unavailable'));
     });
 
     // Command: /mystats
-    this.bot.onText(/^\/mystats/, async (msg) => {
-      await this.handleMyStats(msg);
+    this.bot.onText(/^\/mystats(?:@montana_helper_bot)?\s*$/i, (msg) => {
+      void this.handleMyStats(msg).catch(() => log.warn('handleMyStats failed'));
     });
 
     // Admin command: /sync
-    this.bot.onText(/^\/sync/, async (msg) => {
-      await this.handleSync(msg);
+    this.bot.onText(/^\/sync(?:@montana_helper_bot)?\s*$/i, (msg) => {
+      void this.handleSync(msg).catch(() => log.warn('handleSync failed'));
     });
 
     // Admin command: /checkremoval
-    this.bot.onText(/^\/checkremoval/, async (msg) => {
-      await this.handleCheckRemoval(msg);
+    this.bot.onText(/^\/checkremoval(?:@montana_helper_bot)?\s*$/i, (msg) => {
+      void this.handleCheckRemoval(msg).catch(() => log.warn('handleCheckRemoval failed'));
     });
 
     // Admin command: /addgroup [chat_id] [hours]
-    this.bot.onText(/^\/addgroup(?:\s+(.+))?/, async (msg, match) => {
-      await this.handleAddGroup(msg, match?.[1]);
+    this.bot.onText(/^\/addgroup(?:@montana_helper_bot)?(?:\s+(.+))?$/i, (msg, match) => {
+      void this.handleAddGroup(msg, match?.[1]).catch(() => log.warn('handleAddGroup failed'));
     });
 
     // Admin command: /addpermanentgroup [chat_id] [hours]
-    this.bot.onText(/^\/addpermanentgroup(?:\s+(.+))?/, async (msg, match) => {
-      await this.handleAddPermanentGroup(msg, match?.[1]);
+    this.bot.onText(/^\/addpermanentgroup(?:@montana_helper_bot)?(?:\s+(.+))?$/i, (msg, match) => {
+      void this.handleAddPermanentGroup(msg, match?.[1]).catch(() =>
+        log.warn('handleAddPermanentGroup failed')
+      );
     });
 
     // Admin command: /removegroup
-    this.bot.onText(/^\/removegroup (.+)/, async (msg, match) => {
-      await this.handleRemoveGroup(msg, match![1]);
+    this.bot.onText(/^\/removegroup(?:@montana_helper_bot)?\s+(.+)$/i, (msg, match) => {
+      void this.handleRemoveGroup(msg, match![1]).catch(() => log.warn('handleRemoveGroup failed'));
     });
 
     // Admin command: /listgroups
-    this.bot.onText(/^\/listgroups/, async (msg) => {
-      await this.handleListGroups(msg);
+    this.bot.onText(/^\/listgroups(?:@montana_helper_bot)?\s*$/i, (msg) => {
+      void this.handleListGroups(msg).catch(() => log.warn('handleListGroups failed'));
     });
 
     // Admin command: /syncgroup
-    this.bot.onText(/^\/syncgroup/, async (msg) => {
-      await this.handleSyncGroup(msg);
+    this.bot.onText(/^\/syncgroup(?:@montana_helper_bot)?\s*$/i, (msg) => {
+      void this.handleSyncGroup(msg).catch(() => log.warn('handleSyncGroup failed'));
     });
 
     // Admin command: /fullsync
-    this.bot.onText(/^\/fullsync/, async (msg) => {
-      await this.handleFullSync(msg);
+    this.bot.onText(/^\/fullsync(?:@montana_helper_bot)?\s*$/i, (msg) => {
+      void this.handleFullSync(msg).catch(() => log.warn('handleFullSync failed'));
     });
 
     // Admin command: /updategroup <chat_id> [hours|unlimited]
-    this.bot.onText(/^\/updategroup(?:\s+(.+))?/, async (msg, match) => {
-      await this.handleUpdateGroup(msg, match?.[1]);
+    this.bot.onText(/^\/updategroup(?:@montana_helper_bot)?(?:\s+(.+))?$/i, (msg, match) => {
+      void this.handleUpdateGroup(msg, match?.[1]).catch(() =>
+        log.warn('handleUpdateGroup failed')
+      );
     });
 
     // Discord command: /discord [nickname|отвязать]
@@ -345,24 +396,26 @@ export class MontanaBot {
       }
     );
 
-    // Handle join requests
-    this.bot.onText(/^\/minecraft/, async (msg) => {
-      await this.handleMinecraft(msg);
+    this.bot.onText(/^\/minecraft(?:@montana_helper_bot)?\s*$/i, (msg) => {
+      void this.handleMinecraft(msg).catch(() => log.warn('handleMinecraft failed'));
     });
 
-    this.bot.on('chat_join_request', async (request) => {
-      await this.handleJoinRequest(request);
+    this.bot.on('chat_join_request', (request) => {
+      void this.handleJoinRequest(request).catch(() => log.warn('handleJoinRequest failed'));
     });
 
     // Handle member left/kicked from chat
-    this.bot.on('left_chat_member', async (msg) => {
-      await this.handleMemberLeft(msg);
+    this.bot.on('left_chat_member', (msg) => {
+      void this.handleMemberLeft(msg).catch(() => log.warn('handleMemberLeft failed'));
     });
 
     // Handle callback queries (inline buttons)
-    this.bot.on('callback_query', async (query) => {
+    const callback = async (query: BotApi.CallbackQuery) => {
       if (await this.campaign?.localCallback(query)) return;
       await this.handleCallbackQuery(query);
+    };
+    this.bot.on('callback_query', (query) => {
+      void callback(query).catch(() => log.warn('Telegram callback unavailable'));
     });
 
     // Error handling
@@ -379,7 +432,7 @@ export class MontanaBot {
    * CRM updates the bot answers itself while GigaCRM records the interaction.
    * Returns true when the bot answered, so a CRM outage shows no error.
    */
-  private answerCrmUpdate(update: TelegramBot.Update): boolean {
+  private answerCrmUpdate(update: BotApi.Update): boolean {
     const message = update.message;
     const command = message?.text?.trim().split(/\s+/);
     if (
@@ -435,7 +488,7 @@ export class MontanaBot {
   }
 
   /** The answer is personal, so only in a private chat. */
-  private async handleOld(msg: TelegramBot.Message, overrideUserId?: number): Promise<void> {
+  private async handleOld(msg: BotApi.Message, overrideUserId?: number): Promise<void> {
     const userId = overrideUserId ?? msg.from?.id;
     if (!this.oldOffer || msg.chat.type !== 'private' || !userId) return;
     try {
@@ -448,7 +501,7 @@ export class MontanaBot {
     }
   }
 
-  private async handleOldStats(msg: TelegramBot.Message): Promise<void> {
+  private async handleOldStats(msg: BotApi.Message): Promise<void> {
     if (!this.oldOffer || !(await this.checkAdminAndReply(msg, '/oldstats'))) return;
     try {
       await this.bot.sendMessage(msg.chat.id, await this.oldOffer.summaryText());
@@ -471,12 +524,28 @@ export class MontanaBot {
     );
   }
 
-  private async handleStart(msg: TelegramBot.Message, deepLinkParam?: string): Promise<void> {
+  private personal(msg: BotApi.Message): boolean {
+    return msg.chat.type === 'private' && msg.from?.id === msg.chat.id && !msg.from.is_bot;
+  }
+
+  private memberMenu() {
+    return memberButtons({
+      discord: config.discord.enabled,
+      minecraft: config.minecraft.enabled,
+      materials: !!this.materials,
+    });
+  }
+
+  private async handleStart(msg: BotApi.Message, deepLinkParam?: string): Promise<void> {
     const chatId = msg.chat.id;
     const userId = msg.from?.id;
 
-    if (!userId) return;
+    if (!userId || !this.personal(msg)) return;
 
+    if (deepLinkParam === 'app') {
+      await this.handleClubMenu(chatId, userId);
+      return;
+    }
     if (deepLinkParam === 'question') {
       if (msg.chat.type === 'private' && chatId === userId && !msg.from?.is_bot)
         await this.askQuestion(chatId);
@@ -513,7 +582,7 @@ export class MontanaBot {
       last_name: msg.from?.last_name,
       is_bot: msg.from?.is_bot || false,
       language_code: msg.from?.language_code,
-      is_premium: (msg.from as any)?.is_premium,
+      is_premium: msg.from?.is_premium,
     });
 
     // Handle deep link parameters
@@ -523,8 +592,9 @@ export class MontanaBot {
       if (this.materials?.isRequestStart(deepLinkParam)) {
         if (msg.chat.type !== 'private' || chatId !== userId) return;
         if (this.campaign) {
-          const name=[msg.from?.first_name,msg.from?.last_name].filter(Boolean).join(' ').trim() || null;
-          await this.campaign.direct(chatId,name);
+          const name =
+            [msg.from?.first_name, msg.from?.last_name].filter(Boolean).join(' ').trim() || null;
+          await this.campaign.direct(chatId, name);
         } else await this.sendMaterials(chatId);
         return;
       }
@@ -573,28 +643,13 @@ export class MontanaBot {
     }
 
     const canJoinViaCallback = typeof this.campaign?.menuJoin === 'function' || Boolean(this.join);
-    const menuButtons: TelegramBot.InlineKeyboardButton[][] = [];
+    const menuButtons: BotApi.InlineKeyboardButton[][] = [];
     let welcomeMessage: string;
 
     if (isInMainGroup) {
       welcomeMessage = menu.member_welcome;
 
-      menuButtons.push([{ text: '📊 Мои чаты и статус в клубе', callback_data: 'menu_status' }]);
-      if (config.discord.enabled) {
-        menuButtons.push([{ text: '🎮 Подключить Discord', callback_data: 'discord_link' }]);
-      }
-      if (config.minecraft.enabled) {
-        menuButtons.push([{ text: '⛏️ Minecraft-сервер', callback_data: 'mc_menu' }]);
-      }
-      if (this.campaign?.hasCourse) {
-        menuButtons.push([{ text: '🐍 Мини-курс по Python (3 урока)', callback_data: 'menu_course' }]);
-      }
-      if (this.materials) {
-        menuButtons.push([{ text: '📄 PDF с задачами и промптом', callback_data: 'menu_materials' }]);
-      }
-      if (this.oldOffer) {
-        menuButtons.push([{ text: '💎 Тариф «Навсегда» для участников', callback_data: 'menu_old' }]);
-      }
+      menuButtons.push(...this.memberMenu());
     } else {
       welcomeMessage = this.campaign?.hasFreeLesson
         ? menu.guest_welcome
@@ -606,23 +661,15 @@ export class MontanaBot {
       }
 
       if (this.campaign?.hasCourse) {
-        menuButtons.push([
-          { text: menu.guest_course_button, callback_data: 'menu_course' },
-        ]);
+        menuButtons.push([{ text: menu.guest_course_button, callback_data: 'menu_course' }]);
       }
       if (this.materials) {
-        menuButtons.push([
-          { text: menu.guest_pdf_button, callback_data: 'menu_materials' },
-        ]);
+        menuButtons.push([{ text: menu.guest_pdf_button, callback_data: 'menu_materials' }]);
       }
       if (canJoinViaCallback) {
-        menuButtons.push([
-          { text: menu.guest_join_button, callback_data: 'menu_join' },
-        ]);
+        menuButtons.push([{ text: menu.guest_join_button, callback_data: 'menu_join' }]);
       } else if (offerAvailable) {
-        menuButtons.push([
-          { text: menu.guest_join_button, url: config.telegram.subscriptionUrl },
-        ]);
+        menuButtons.push([{ text: menu.guest_join_button, url: config.telegram.subscriptionUrl }]);
       }
       menuButtons.push([{ text: 'Задать вопрос', callback_data: 'menu_question' }]);
       const clubExtras = [
@@ -630,9 +677,7 @@ export class MontanaBot {
         ...(config.discord.enabled ? ['Discord'] : []),
         ...(config.minecraft.enabled ? ['Minecraft'] : []),
       ].join(' / ');
-      menuButtons.push([
-        { text: `🔑 Уже в клубе? (${clubExtras})`, callback_data: 'menu_club' },
-      ]);
+      menuButtons.push([{ text: `🔑 Уже в клубе? (${clubExtras})`, callback_data: 'menu_club' }]);
     }
 
     await this.bot.sendMessage(
@@ -642,74 +687,90 @@ export class MontanaBot {
     );
   }
 
-  private async handleClubMenu(chatId: number, userId: number): Promise<void> {
-    const { isInMainGroup } = await this.membershipService.checkMainGroupMembership(userId);
-    const offerAvailable = !isInMainGroup && (!this.campaign || Date.now() < offerEnd());
-    const canJoinViaCallback = typeof this.campaign?.menuJoin === 'function' || Boolean(this.join);
+  private async handleClubMenu(chatId: number, userId: number, help = false): Promise<void> {
+    if (chatId !== userId) return;
+    const { isInMainGroup, user } = await this.membershipService.checkMainGroupMembership(userId);
+    const buttons: BotApi.InlineKeyboardButton[][] = [];
+    let text: string;
 
-    const text = isInMainGroup
-      ? `🔑 Кабинет участника закрытого клуба Montanium\n\n` +
-        `✅ Платная подписка активна — заявки в дополнительные чаты клуба одобряются автоматически.\n\n` +
-        `Выбери нужное действие:`
-      : `🔑 Кабинет участника закрытого клуба Montanium\n\n` +
-        `Платная подписка на клуб: ❌ Нет активной подписки\n\n` +
-        `Этот раздел относится только к платному клубу Montanium и не связан с подпиской на бесплатные Telegram-каналы.`;
-
-    const buttons: TelegramBot.InlineKeyboardButton[][] = [
-      [{ text: '📊 Подробный статус и чаты клуба', callback_data: 'menu_status' }],
-    ];
-    if (config.discord.enabled) {
-      buttons.push([{ text: '🎮 Подключить Discord', callback_data: 'discord_link' }]);
-    }
-    if (config.minecraft.enabled) {
-      buttons.push([{ text: '⛏️ Minecraft-сервер', callback_data: 'mc_menu' }]);
-    }
-    if (!isInMainGroup) {
-      if (canJoinViaCallback) {
-        buttons.push([{ text: '🚀 Вступить в Montanium', callback_data: 'menu_join' }]);
-      } else if (offerAvailable) {
-        buttons.push([{ text: '🚀 Вступить в Montanium', url: config.telegram.subscriptionUrl }]);
+    if (isInMainGroup) {
+      text = help
+        ? 'Помощь участнику Montanium\n\nВ кабинете есть курс Python, материалы и срок подписки. Прогресс общий на сайте и в Telegram.\n\nЕсли что-то не получается, нажми «Задать вопрос».'
+        : 'Кабинет Montanium\n\nДоступ открыт. Продолжи курс Python, посмотри срок подписки или подключи Discord.';
+      buttons.push(...this.memberMenu());
+    } else if (!user) {
+      text = 'Сейчас Telegram не подтвердил статус. Попробуй ещё раз через минуту.';
+      buttons.push([recheck], [ask]);
+    } else {
+      text = help
+        ? 'Помощь с Montanium\n\nЕсли уже оплатил подписку, вступи в закрытый канал по приглашению от Tribute с того же аккаунта Telegram. Потом проверь доступ здесь.'
+        : 'Не вижу этот аккаунт в закрытом канале Montanium. Если уже оплатил подписку, открой приглашение от Tribute и вступи в канал. Повторно платить не нужно.';
+      if (help && this.campaign?.hasFreeLesson) {
+        buttons.push([{ text: 'Бесплатный урок Python', callback_data: 'menu_sample' }]);
       }
+      buttons.push([recheck]);
+      if (this.campaign?.menuJoin || this.join) {
+        buttons.push([{ text: 'О клубе и подписке', callback_data: 'menu_join' }]);
+      } else if (!this.campaign || Date.now() < offerEnd()) {
+        buttons.push([{ text: 'О клубе и подписке', url: config.telegram.subscriptionUrl }]);
+      }
+      buttons.push([ask]);
+    }
+    if (help && this.campaign) text += '\n\n/stop — отключить рассылку.';
+    await this.bot.sendMessage(chatId, text, { reply_markup: { inline_keyboard: buttons } });
+  }
+
+  private async handleStatus(msg: BotApi.Message, overrideUserId?: number): Promise<void> {
+    const chatId = msg.chat.id;
+    const userId = overrideUserId ?? msg.from?.id;
+    if (!userId || msg.chat.type !== 'private' || chatId !== userId) return;
+
+    const { isInMainGroup, user } = await this.membershipService.checkMainGroupMembership(userId);
+    if (!isInMainGroup) {
+      const status = user
+        ? 'Не вижу этот аккаунт в закрытом канале Montanium. Если подписка оплачена, вступи в канал по приглашению от Tribute и проверь доступ ещё раз.'
+        : 'Сейчас не получается проверить доступ в Telegram. Попробуй ещё раз через минуту.';
+      await this.bot.sendMessage(chatId, status, {
+        reply_markup: { inline_keyboard: [[recheck], [ask]] },
+      });
+      return;
     }
 
-    await this.bot.sendMessage(chatId, text, {
+    const groups = (await this.userRepo.getUserGroups(userId)).filter(
+      (group) =>
+        !group.is_main_group &&
+        group.is_active !== false &&
+        ['member', 'admin', 'administrator', 'creator'].includes(group.status ?? '')
+    );
+    const lines = ['Montanium · Доступ открыт'];
+    const plan = await this.oldOffer?.portalPlan(userId).catch(() => undefined);
+    if (plan?.plan === 'onetime' || user?.status === 'creator') lines.push('Доступ навсегда');
+    else if (plan?.expires) {
+      const date = new Date(plan.expires * 1000).toLocaleDateString('ru-RU', {
+        day: 'numeric',
+        month: 'long',
+        year: 'numeric',
+        timeZone: 'Europe/Moscow',
+      });
+      lines.push(
+        'Подписка до ' + date,
+        'Автопродление ' + (plan.renewing ? 'включено' : 'отключено')
+      );
+    }
+    if (groups.length) {
+      lines.push('', 'Твои чаты', ...groups.map((group) => '• ' + group.title));
+    } else {
+      lines.push('', 'Ты пока не присоединился к дополнительным чатам.');
+    }
+    const buttons: BotApi.InlineKeyboardButton[][] = [[cabinet]];
+    if (config.discord.enabled) buttons.push([{ text: 'Discord', callback_data: 'discord_link' }]);
+    buttons.push([ask]);
+    await this.bot.sendMessage(chatId, lines.join('\n'), {
       reply_markup: { inline_keyboard: buttons },
     });
   }
 
-  private async handleStatus(msg: TelegramBot.Message, overrideUserId?: number): Promise<void> {
-    const chatId = msg.chat.id;
-    const userId = overrideUserId ?? msg.from?.id;
-
-    if (!userId) return;
-
-    const { isInMainGroup } = await this.membershipService.checkMainGroupMembership(userId);
-    const userGroups = await this.userRepo.getUserGroups(userId);
-
-    let statusMessage = `📊 Статус в закрытом клубе Montanium:\n\n`;
-    statusMessage += `Платная подписка на клуб: ${isInMainGroup ? '✅ Активна (участник)' : '❌ Нет активной подписки'}\n`;
-
-    if (userGroups.length > 0) {
-      statusMessage += `\nВаши клубные чаты:\n`;
-      for (const group of userGroups) {
-        statusMessage += `• ${group.title}\n`;
-      }
-    } else {
-      statusMessage += `\nВы пока не состоите в дополнительных чатах клуба.`;
-    }
-
-    if (config.discord.enabled && msg.chat.type === 'private' && userId === chatId) {
-      await this.bot.sendMessage(chatId, statusMessage, {
-        reply_markup: {
-          inline_keyboard: [[{ text: '🎮 Доступ в Discord', callback_data: 'discord_link' }]],
-        },
-      });
-      return;
-    }
-    await this.bot.sendMessage(chatId, statusMessage);
-  }
-
-  private async handleSync(msg: TelegramBot.Message): Promise<void> {
+  private async handleSync(msg: BotApi.Message): Promise<void> {
     const chatId = msg.chat.id;
     const userId = msg.from?.id;
 
@@ -738,7 +799,7 @@ export class MontanaBot {
     }
   }
 
-  private async handleAddGroup(msg: TelegramBot.Message, params?: string): Promise<void> {
+  private async handleAddGroup(msg: BotApi.Message, params?: string): Promise<void> {
     const chatId = msg.chat.id;
     const userId = msg.from?.id;
 
@@ -815,7 +876,7 @@ export class MontanaBot {
     }
   }
 
-  private async handleAddPermanentGroup(msg: TelegramBot.Message, params?: string): Promise<void> {
+  private async handleAddPermanentGroup(msg: BotApi.Message, params?: string): Promise<void> {
     const chatId = msg.chat.id;
     const userId = msg.from?.id;
 
@@ -904,7 +965,7 @@ export class MontanaBot {
     }
   }
 
-  private async handleRemoveGroup(msg: TelegramBot.Message, groupId: string): Promise<void> {
+  private async handleRemoveGroup(msg: BotApi.Message, groupId: string): Promise<void> {
     const chatId = msg.chat.id;
     const userId = msg.from?.id;
 
@@ -922,7 +983,7 @@ export class MontanaBot {
     }
   }
 
-  private async handleUpdateGroup(msg: TelegramBot.Message, params?: string): Promise<void> {
+  private async handleUpdateGroup(msg: BotApi.Message, params?: string): Promise<void> {
     const chatId = msg.chat.id;
     const userId = msg.from?.id;
 
@@ -995,7 +1056,7 @@ export class MontanaBot {
     await this.bot.sendMessage(chatId, message);
   }
 
-  private async handleSyncGroup(msg: TelegramBot.Message): Promise<void> {
+  private async handleSyncGroup(msg: BotApi.Message): Promise<void> {
     const chatId = msg.chat.id;
     const userId = msg.from?.id;
 
@@ -1022,7 +1083,7 @@ export class MontanaBot {
     );
   }
 
-  private async handleFullSync(msg: TelegramBot.Message): Promise<void> {
+  private async handleFullSync(msg: BotApi.Message): Promise<void> {
     const chatId = msg.chat.id;
     const userId = msg.from?.id;
 
@@ -1052,7 +1113,7 @@ export class MontanaBot {
     );
   }
 
-  private async handleJoinRequest(request: TelegramBot.ChatJoinRequest): Promise<void> {
+  private async handleJoinRequest(request: BotApi.ChatJoinRequest): Promise<void> {
     const userId = request.from.id;
     const chatId = request.chat.id;
 
@@ -1096,7 +1157,7 @@ export class MontanaBot {
     }
   }
 
-  private async handleMemberLeft(msg: TelegramBot.Message): Promise<void> {
+  private async handleMemberLeft(msg: BotApi.Message): Promise<void> {
     const leftMember = msg.left_chat_member;
     const chatId = msg.chat.id;
 
@@ -1121,7 +1182,7 @@ export class MontanaBot {
     }
   }
 
-  private async handleCheckRemoval(msg: TelegramBot.Message): Promise<void> {
+  private async handleCheckRemoval(msg: BotApi.Message): Promise<void> {
     const chatId = msg.chat.id;
     const userId = msg.from?.id;
 
@@ -1189,70 +1250,16 @@ export class MontanaBot {
     return message;
   }
 
-  private async handleHelp(msg: TelegramBot.Message): Promise<void> {
-    const chatId = msg.chat.id;
-    const userId = msg.from?.id;
-
-    if (!userId) return;
-
-    const isAdmin = this.isAdmin(userId);
-
-    let helpMessage = `
-📚 *Montana Helper Bot - Справка*
-
-*Доступные команды:*
-
-🏠 /start - Главное меню (материалы и клуб)
-📊 /status - Статус подписки на клуб Montanium
-📈 /mystats - Ваша персональная статистика
-❓ /help - Показать эту справку`;
-
-    if (config.discord.enabled) {
-      helpMessage += `
-
-*Discord интеграция:*
-🔗 \`/discord\` - Подключить Discord или проверить доступ
-После входа откроется #гигачат на сервере Montanium
-❌ \`/discord отвязать\` - Отвязать Discord аккаунт`;
-    }
-
-    if (isAdmin) {
-      helpMessage += `
-
-*Админ команды:*
-🔄 /sync - Синхронизация членства
-🔍 /checkremoval - Проверить список на удаление
-➕ /addgroup - Добавить обычную группу
-⭐ /addpermanentgroup - Добавить постоянную группу
-📋 /listgroups - Список всех групп
-❌ /removegroup - Деактивировать группу
-🔧 /updategroup - Обновить настройки группы
-👥 /syncgroup - Синхронизировать админов группы
-🔄 /fullsync - Полная синхронизация через MTProto
-
-*Типы групп:*
-• Обычная - доступ зависит от членства в Montana
-• Постоянная - пожизненный доступ после проверки`;
-    }
-
-    helpMessage += `
-
-*Как работает доступ к клубным чатам:*
-1️⃣ Активна подписка на клуб Montanium → заявки в чаты одобряются автоматически
-2️⃣ Заканчивается подписка → доступ к клубным чатам закрывается
-3️⃣ Нет подписки на клуб → заявки в закрытые чаты отклоняются
-
-Возникли вопросы? Просто напишите сообщение прямо в этот чат.
-    `;
-
-    await this.bot.sendMessage(chatId, helpMessage.trim(), { parse_mode: 'Markdown' });
+  private async handleHelp(msg: BotApi.Message): Promise<void> {
+    if (!this.personal(msg)) return;
+    await this.handleClubMenu(msg.chat.id, msg.chat.id, true);
   }
 
-  private async handleMyStats(msg: TelegramBot.Message): Promise<void> {
+  private async handleMyStats(msg: BotApi.Message): Promise<void> {
     const chatId = msg.chat.id;
     const userId = msg.from?.id;
 
-    if (!userId) return;
+    if (!userId || !this.personal(msg)) return;
 
     try {
       const { isInMainGroup } = await this.membershipService.checkMainGroupMembership(userId);
@@ -1308,7 +1315,7 @@ export class MontanaBot {
     }
   }
 
-  private async handleListGroups(msg: TelegramBot.Message): Promise<void> {
+  private async handleListGroups(msg: BotApi.Message): Promise<void> {
     const chatId = msg.chat.id;
     const userId = msg.from?.id;
 
@@ -1386,36 +1393,8 @@ export class MontanaBot {
   }
 
   private async setBotCommands(): Promise<void> {
-    const commands: TelegramBot.BotCommand[] = [
-      { command: 'start', description: 'Главное меню (материалы и клуб)' },
-      ...(this.oldOffer ? [{ command: 'old', description: 'лояльные цены для олдов' }] : []),
-      { command: 'help', description: 'Показать справку' },
-      { command: 'status', description: 'Статус подписки на клуб Montanium' },
-      { command: 'mystats', description: 'Ваша персональная статистика' },
-    ];
-
-    // Add Discord commands if enabled
-    if (config.discord.enabled) {
-      commands.push({ command: 'discord', description: 'Подключить Discord или проверить доступ' });
-    }
-
-    if (config.minecraft.enabled) {
-      commands.push({ command: 'minecraft', description: 'Доступ на Minecraft-сервер' });
-    }
-
-    const adminCommands: TelegramBot.BotCommand[] = [
-      ...commands,
-      { command: 'sync', description: '[Admin] Синхронизировать членство' },
-      { command: 'checkremoval', description: '[Admin] Проверить список на удаление' },
-      { command: 'addgroup', description: '[Admin] Добавить обычную группу' },
-      { command: 'addpermanentgroup', description: '[Admin] Добавить постоянную группу' },
-      { command: 'listgroups', description: '[Admin] Список всех групп' },
-      { command: 'removegroup', description: '[Admin] Деактивировать группу' },
-      { command: 'updategroup', description: '[Admin] Обновить настройки группы' },
-      { command: 'syncgroup', description: '[Admin] Синхронизировать админов группы' },
-      { command: 'fullsync', description: '[Admin] Полная синхронизация ВСЕХ участников' },
-      ...(this.oldOffer ? [{ command: 'oldstats', description: '[Admin] Сводка по /old' }] : []),
-    ];
+    const commands = visibleCommands(config.discord.enabled);
+    const adminCommands = visibleCommands(config.discord.enabled, true);
 
     try {
       // Set default commands
@@ -1492,7 +1471,7 @@ export class MontanaBot {
   }
 
   private async checkAdminAndReply(
-    msg: TelegramBot.Message,
+    msg: BotApi.Message,
     commandName: string
   ): Promise<boolean> {
     const chatId = msg.chat.id;
@@ -1576,7 +1555,7 @@ export class MontanaBot {
    * Handle /minecraft — shows whitelist status and the action menu.
    * Access is granted only to active subscribers (members of the main group).
    */
-  private async handleMinecraft(msg: TelegramBot.Message, overrideUserId?: number): Promise<void> {
+  private async handleMinecraft(msg: BotApi.Message, overrideUserId?: number): Promise<void> {
     const chatId = msg.chat.id;
     const userId = overrideUserId ?? msg.from?.id;
 
@@ -1657,7 +1636,7 @@ export class MontanaBot {
    * again, checks the account exists at Mojang (which is what makes it
    * licensed) and puts it into the server whitelist.
    */
-  private async handleNicknameInput(msg: TelegramBot.Message): Promise<void> {
+  private async handleNicknameInput(msg: BotApi.Message): Promise<void> {
     const chatId = msg.chat.id;
     const userId = msg.from?.id;
     const nickname = msg.text?.trim();
@@ -1801,7 +1780,7 @@ export class MontanaBot {
     }
   }
 
-  private async handleCallbackQuery(query: TelegramBot.CallbackQuery): Promise<void> {
+  private async handleCallbackQuery(query: BotApi.CallbackQuery): Promise<void> {
     const chatId = query.message?.chat.id;
     const userId = query.from.id;
     const data = query.data;
@@ -1812,8 +1791,10 @@ export class MontanaBot {
       // Acknowledge the callback
       await this.bot.answerCallbackQuery(query.id);
 
+      if (data.startsWith('menu_') &&
+          (query.message?.chat.type !== 'private' || chatId !== userId || query.from.is_bot)) return;
       if (data === 'menu_status') {
-        await this.handleStatus(query.message as TelegramBot.Message, userId);
+        await this.handleStatus(query.message as BotApi.Message, userId);
       } else if (data === 'menu_club') {
         await this.handleClubMenu(chatId, userId);
       } else if (data === 'menu_question') {
@@ -1831,7 +1812,7 @@ export class MontanaBot {
           await this.bot.sendMessage(chatId, `Вступить в закрытый клуб Montanium: ${config.telegram.subscriptionUrl}`);
         }
       } else if (data === 'menu_old') {
-        await this.handleOld(query.message as TelegramBot.Message, userId);
+        await this.handleOld(query.message as BotApi.Message, userId);
       } else if (data === 'menu_materials') {
         if (query.message?.chat.type !== 'private' || chatId !== userId) return;
         if (typeof this.campaign?.direct === 'function') {
@@ -1855,7 +1836,7 @@ export class MontanaBot {
           action === 'relink' ? 'unlink' : action
         );
       } else if (data === 'mc_menu') {
-        await this.handleMinecraft(query.message as TelegramBot.Message, userId);
+        await this.handleMinecraft(query.message as BotApi.Message, userId);
       } else if (data === 'mc_link') {
         // A button from an older message must not bypass the kill switch
         if (!config.minecraft.enabled) {
@@ -1883,6 +1864,7 @@ export class MontanaBot {
   }
 
   async stop(): Promise<void> {
+    this.portal?.close();
     copyStore.stopPolling();
     await this.campaign?.stop();
     this.oldOffer?.stop();
@@ -1901,7 +1883,7 @@ export class MontanaBot {
       await this.discordService.disconnect();
     }
 
-    await this.bot.stopPolling();
+    await this.bot.stopPolling({ cancel: true });
     log.info('Bot stopped');
   }
 }

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import TelegramBot from 'node-telegram-bot-api';
+import TelegramBot, * as BotApi from 'node-telegram-bot-api';
 import { AxiosInstance } from 'axios';
 import { MontanaBot } from '../../bot/MontanaBot';
 import { attachCrmBridge, CrmBridge } from '../../services/CrmBridge';
@@ -13,7 +13,7 @@ import { TributeApi } from '../../services/TributeApi';
 import { StreamMaterials } from '../../services/StreamMaterials';
 import { OFFER_END, PAYMENT_URL } from '../../services/MontaniumCopy';
 
-function startMsg(userId = 42, firstName = 'Nick'): TelegramBot.Message {
+function startMsg(userId = 42, firstName = 'Nick'): BotApi.Message {
   return {
     message_id: 10,
     date: 0,
@@ -23,7 +23,7 @@ function startMsg(userId = 42, firstName = 'Nick'): TelegramBot.Message {
   };
 }
 
-function callbackFromMenu(data: string, userId = 42, firstName = 'Nick'): TelegramBot.CallbackQuery {
+function callbackFromMenu(data: string, userId = 42, firstName = 'Nick'): BotApi.CallbackQuery {
   return {
     id: 'cb-99',
     chat_instance: 'ci-1',
@@ -58,7 +58,9 @@ describe('General /start menu and club callbacks', () => {
   function setupBot(isInMainGroup = false) {
     const sendMessage = jest.fn().mockResolvedValue({ message_id: 50 });
     const answerCallbackQuery = jest.fn().mockResolvedValue(true);
-    const checkMainGroupMembership = jest.fn().mockResolvedValue({ isInMainGroup });
+    const checkMainGroupMembership = jest.fn().mockResolvedValue({
+      isInMainGroup, user: { status: isInMainGroup ? 'member' : 'left' },
+    });
     const getUserGroups = jest.fn().mockResolvedValue([]);
     const opt = jest.fn().mockResolvedValue(undefined);
     const menuJoin = jest.fn().mockResolvedValue(undefined);
@@ -74,12 +76,14 @@ describe('General /start menu and club callbacks', () => {
       pendingNicknameInput: new Map(),
       campaign: { opt, hasCourse: true, hasFreeLesson: true, menuJoin },
       materials: { isRequestStart: jest.fn().mockReturnValue(false) },
-      oldOffer: { handle: oldHandle },
+      oldOffer: { handle: oldHandle, portalPlan: jest.fn().mockResolvedValue({plan:'onetime'}) },
       join: null,
     }) as unknown as {
-      handleStart(msg: TelegramBot.Message, param?: string): Promise<void>;
-      handleCallbackQuery(query: TelegramBot.CallbackQuery): Promise<void>;
-      handleStatus(msg: TelegramBot.Message, overrideUserId?: number): Promise<void>;
+      handleStart(msg: BotApi.Message, param?: string): Promise<void>;
+      handleCallbackQuery(query: BotApi.CallbackQuery): Promise<void>;
+      handleStatus(msg: BotApi.Message, overrideUserId?: number): Promise<void>;
+      handleHelp(msg: BotApi.Message): Promise<void>;
+      handleMyStats(msg: BotApi.Message): Promise<void>;
     };
 
     return {
@@ -90,6 +94,7 @@ describe('General /start menu and club callbacks', () => {
       opt,
       menuJoin,
       oldHandle,
+      getUserGroups,
     };
   }
 
@@ -102,7 +107,7 @@ describe('General /start menu and club callbacks', () => {
     expect(chatId).toBe(42);
     expect(text).toContain('это Монтана');
     expect(text).toContain('один урок');
-    const callbacks = options.reply_markup.inline_keyboard.flat().map((b: TelegramBot.InlineKeyboardButton) => b.callback_data);
+    const callbacks = options.reply_markup.inline_keyboard.flat().map((b: BotApi.InlineKeyboardButton) => b.callback_data);
     expect(callbacks).toEqual([
       'menu_sample',
       'menu_course',
@@ -131,11 +136,15 @@ describe('General /start menu and club callbacks', () => {
     expect(sendMessage).toHaveBeenCalledTimes(1);
     const [, text, options] = sendMessage.mock.calls[0];
     expect(text).toContain('ты уже в Montanium');
-    const callbacks = options.reply_markup.inline_keyboard.flat().map((b: TelegramBot.InlineKeyboardButton) => b.callback_data);
+    const callbacks = options.reply_markup.inline_keyboard.flat().map((b: BotApi.InlineKeyboardButton) => b.callback_data);
     expect(callbacks).toContain('menu_status');
-    expect(callbacks).toContain('menu_course');
+    const links = options.reply_markup.inline_keyboard.flat()
+      .map((b: BotApi.InlineKeyboardButton) => b.web_app?.url).filter(Boolean);
+    expect(links).toEqual(['https://python.xmontana.com/', 'https://python.xmontana.com/?open=python']);
+    expect(callbacks).not.toContain('menu_course');
     expect(callbacks).toContain('menu_materials');
-    expect(callbacks).toContain('menu_old');
+    expect(callbacks).not.toContain('menu_old');
+    expect(callbacks).toContain('menu_question');
   });
 
   it('uses the clicking user ID (not the bot message author) for menu_status, menu_old, menu_join, and menu_club', async () => {
@@ -145,18 +154,19 @@ describe('General /start menu and club callbacks', () => {
     expect(checkMainGroupMembership).toHaveBeenLastCalledWith(1251549166);
     expect(sendMessage).toHaveBeenLastCalledWith(
       1251549166,
-      expect.stringContaining('Платная подписка на клуб: ❌ Нет активной подписки')
+      expect.stringContaining('Не вижу этот аккаунт'),
+      expect.any(Object)
     );
 
     await botInstance.handleCallbackQuery(callbackFromMenu('menu_club', 1251549166, 'ᶠᵃᵍ'));
     expect(sendMessage).toHaveBeenLastCalledWith(
       1251549166,
-      expect.stringContaining('не связан с подпиской на бесплатные Telegram-каналы'),
+      expect.stringContaining('Повторно платить не нужно'),
       expect.any(Object)
     );
     const clubMenuCallbacks = sendMessage.mock.calls.at(-1)?.[2]?.reply_markup?.inline_keyboard
       ?.flat()
-      ?.map((b: TelegramBot.InlineKeyboardButton) => b.callback_data);
+      ?.map((b: BotApi.InlineKeyboardButton) => b.callback_data);
     expect(clubMenuCallbacks).not.toContain('menu_old');
 
     await botInstance.handleCallbackQuery(callbackFromMenu('menu_old', 1251549166, 'ᶠᵃᵍ'));
@@ -164,6 +174,54 @@ describe('General /start menu and club callbacks', () => {
 
     await botInstance.handleCallbackQuery(callbackFromMenu('menu_join', 1251549166, 'ᶠᵃᵍ'));
     expect(menuJoin).toHaveBeenCalledWith(1251549166, 'ᶠᵃᵍ');
+  });
+
+  it('opens the member app without opting in to marketing, also through help and the app link', async () => {
+    const { botInstance, sendMessage, opt, menuJoin, getUserGroups } = setupBot(true);
+    await botInstance.handleStart(startMsg(), 'app');
+    await botInstance.handleHelp(startMsg());
+    getUserGroups.mockResolvedValue([
+      { is_main_group: false, status: 'member', title: 'Active' },
+      { is_main_group: false, status: 'left', title: 'Left' },
+    ]);
+    await botInstance.handleStatus(startMsg());
+    expect(sendMessage).toHaveBeenCalledTimes(3);
+    for (const [id, text, options] of sendMessage.mock.calls) {
+      expect(id).toBe(42);
+      expect(text).not.toContain('/sync');
+      expect(options.reply_markup.inline_keyboard[0][0].web_app.url).toBe('https://python.xmontana.com/');
+    }
+    expect(sendMessage.mock.calls[2][1]).toContain('навсегда');
+    expect(sendMessage.mock.calls[2][1]).toContain('Active');
+    expect(sendMessage.mock.calls[2][1]).not.toContain('Left');
+    expect(opt).not.toHaveBeenCalled();
+    expect(menuJoin).not.toHaveBeenCalled();
+  });
+
+  it('does not disclose membership, administrator actions or private chats in a group', async () => {
+    const { botInstance, sendMessage, checkMainGroupMembership, getUserGroups } = setupBot(true);
+    const group = { ...startMsg(), chat: { id: -10, type: 'group' as const, title: 'Team' } };
+    await botInstance.handleStatus(group);
+    await botInstance.handleHelp(group);
+    await botInstance.handleStart(group, 'app');
+    await botInstance.handleMyStats(group);
+    await botInstance.handleCallbackQuery({ ...callbackFromMenu('menu_status'), message: group });
+    await botInstance.handleCallbackQuery({ ...callbackFromMenu('menu_club'), message: startMsg(93) });
+    expect(checkMainGroupMembership).not.toHaveBeenCalled();
+    expect(getUserGroups).not.toHaveBeenCalled();
+    expect(sendMessage).not.toHaveBeenCalled();
+  });
+
+  it('keeps the existing free lesson button for guests and avoids offers when Telegram is down', async () => {
+    const { botInstance, sendMessage, checkMainGroupMembership } = setupBot(false);
+    await botInstance.handleHelp(startMsg());
+    const buttons = sendMessage.mock.calls[0][2].reply_markup.inline_keyboard.flat();
+    expect(buttons[0].callback_data).toBe('menu_sample');
+    expect(buttons.some((b: BotApi.InlineKeyboardButton) => b.web_app)).toBe(false);
+    checkMainGroupMembership.mockResolvedValueOnce({isInMainGroup: false});
+    await botInstance.handleStart(startMsg(), 'app');
+    const unavailable = sendMessage.mock.calls[1][2].reply_markup.inline_keyboard.flat();
+    expect(unavailable.map((b: BotApi.InlineKeyboardButton) => b.callback_data)).toEqual(['menu_club', 'menu_question']);
   });
 
   it('forwards menu_course through CrmBridge as /start eg_python_menu and launches EvergreenPython on one tap', async () => {

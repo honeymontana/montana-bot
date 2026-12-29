@@ -1,7 +1,9 @@
 import { query, withTransaction } from '../database/connection';
-import { User } from '../types';
+import { Group, User } from '../types';
 import { log } from '../utils/logger';
 import { PoolClient } from 'pg';
+
+type MemberGroup = Group & { status?: string; joined_at?: Date };
 
 export class UserRepository {
   async ensureDiscordUser(id: number): Promise<void> {
@@ -81,14 +83,14 @@ export class UserRepository {
     return result.rowCount > 0;
   }
 
-  async getUserGroups(userId: number): Promise<any[]> {
-    const result = await query(
+  async getUserGroups(userId: number): Promise<MemberGroup[]> {
+    const result = (await query(
       `SELECT g.*, ug.status, ug.joined_at
        FROM user_groups ug
        JOIN groups g ON ug.group_id = g.id
        WHERE ug.user_id = $1`,
       [userId]
-    );
+    )) as { rows: MemberGroup[] };
     return result.rows;
   }
 

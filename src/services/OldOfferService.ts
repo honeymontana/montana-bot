@@ -114,6 +114,34 @@ export class OldOfferService {
     return this.rules.montanium.size;
   }
 
+  /** Read-only. Never trigger an offer, a charge, a message or an upgrade on a page view. */
+  async portalPlan(uid: number) {
+    if (await this.store.hasGrant(uid)) return { plan: 'onetime' };
+    const rows = await this.tribute.recordsOf(uid);
+    if (!rows) return { plan: 'unknown' };
+    const now = this.now().getTime();
+    const active = rows.filter(
+      (r) =>
+        r.telegramUserId === uid &&
+        this.rules.montanium.has(r.subscriptionId) &&
+        ((!r.expireAt && r.period === 'onetime') || Date.parse(r.expireAt) > now)
+    );
+    // The annual upgrade is also valid before the hourly grant snapshot runs.
+    if (active.some((r) => ['onetime', 'yearly', 'halfyearly'].includes(r.period))) {
+      return { plan: 'onetime' };
+    }
+    const current = active.sort((a, b) => Date.parse(b.expireAt) - Date.parse(a.expireAt))[0];
+    if (!current) return { plan: 'none' };
+    if (!['trial', 'weekly', 'monthly', 'quarterly'].includes(current.period)) {
+      return { plan: 'unknown' };
+    }
+    return {
+      plan: current.period,
+      expires: Math.floor(Date.parse(current.expireAt) / 1000),
+      renewing: current.status === 'active',
+    };
+  }
+
   /** Answers /old. A second tap while the first is being checked is ignored. */
   async handle(chatId: number, userId: number): Promise<void> {
     if (this.busy.has(userId)) return;
@@ -123,7 +151,7 @@ export class OldOfferService {
       const decision = await this.decideFor(userId, now);
       const message = render(decision, this.links, this.rules, now);
       await this.bot.sendMessage(chatId, message.text, {
-        disable_web_page_preview: true,
+        link_preview_options: { is_disabled: true },
         ...(message.button ? { reply_markup: { inline_keyboard: [[message.button]] } } : {}),
       });
       log.info('Old offer shown', {
@@ -265,7 +293,7 @@ export class OldOfferService {
     try {
       const member = await this.bot.getChatMember(this.options.mainGroupId, userId);
       if (['creator', 'administrator', 'member'].includes(member.status)) return true;
-      return member.status === 'restricted' && member.is_member === true;
+      return member.status === 'restricted' && 'is_member' in member && member.is_member === true;
     } catch (error) {
       if (isUnknownMember(error)) return false;
       throw error;
@@ -275,7 +303,7 @@ export class OldOfferService {
   private async remind(record: TributeRecord, expireAt: Date): Promise<string | null> {
     try {
       await this.bot.sendMessage(record.telegramUserId, reminderText(record.period, expireAt), {
-        disable_web_page_preview: true,
+        link_preview_options: { is_disabled: true },
         reply_markup: { inline_keyboard: [[{ text: reminderButtonText(), url: record.link }]] },
       });
       log.info('Forever renewal reminder sent', { userId: record.telegramUserId });
