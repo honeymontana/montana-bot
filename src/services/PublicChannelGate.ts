@@ -1,10 +1,10 @@
-import TelegramBot from 'node-telegram-bot-api';
+import TelegramBot, * as BotApi from 'node-telegram-bot-api';
 import { copyStore } from './DynamicCopyStore';
 
 type ChannelBot = Pick<TelegramBot, 'getMe' | 'getChatMember' | 'sendMessage'>;
 type Membership = 'inside' | 'outside' | 'unknown';
 
-export function membershipStatus(member: TelegramBot.ChatMember, uid: number): Membership {
+export function membershipStatus(member: BotApi.ChatMember, uid: number): Membership {
   if (!member?.user || member.user.id !== uid) return 'unknown';
   if (['member', 'administrator', 'creator'].includes(member.status)) return 'inside';
   if (member.status === 'restricted') {

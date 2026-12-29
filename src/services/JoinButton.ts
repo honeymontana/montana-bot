@@ -59,7 +59,7 @@ export class JoinButton {
       ? copyStore.advent().buttons.payment
       : JOIN_BUTTON_TEXT;
     await this.bot.sendMessage(chatId, currentOfferCopy(this.text(), now), {
-      disable_web_page_preview: true,
+      link_preview_options: { is_disabled: true },
       reply_markup: { inline_keyboard: [[{ text: buttonText, url: this.settings.url }]] },
     });
     log.info('Montanium join link sent', { chatId });

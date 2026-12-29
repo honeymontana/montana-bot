@@ -1,11 +1,10 @@
-import TelegramBot from 'node-telegram-bot-api';
+import TelegramBot, * as BotApi from 'node-telegram-bot-api';
 import { UserRepository } from '../repositories/UserRepository';
 import { GroupRepository } from '../repositories/GroupRepository';
 import { User, Group, MembershipCheckResult, UserToRemove, JoinRequestResult } from '../types';
 import { log } from '../utils/logger';
 import { withTransaction } from '../database/connection';
 import { config } from '../config';
-import { TelegramClientService } from './TelegramClientService';
 
 export class MembershipService {
   private userRepo: UserRepository;
@@ -32,8 +31,9 @@ export class MembershipService {
         isInMainGroup,
         user: member,
       };
-    } catch (error) {
-      log.error('Failed to check main group membership', { userId, error });
+    } catch {
+      // Telegram request errors may contain the authenticated bot URL.
+      log.warn('Failed to check main group membership');
       return { isInMainGroup: false };
     }
   }
@@ -44,7 +44,7 @@ export class MembershipService {
   async processJoinRequest(
     userId: number,
     chatId: number,
-    userInfo: TelegramBot.User
+    userInfo: BotApi.User
   ): Promise<JoinRequestResult> {
     try {
       // Check if user is in main group
@@ -343,6 +343,7 @@ export class MembershipService {
         return { synced: 0, errors: 1 };
       }
 
+      const { TelegramClientService } = await import('./TelegramClientService');
       const telegramClient = new TelegramClientService();
       const connected = await telegramClient.connect();
 

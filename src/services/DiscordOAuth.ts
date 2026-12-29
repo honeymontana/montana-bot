@@ -10,7 +10,10 @@ const cookie = '__Host-montanium';
 const nonce = () => randomBytes(24).toString('base64url');
 const safe = (s: string) => s.replace(/[&<>"']/g, (c) => '&#' + c.charCodeAt(0) + ';');
 
-function finish(res: ServerResponse, result: LinkResult) {
+const account = 'https://python.xmontana.com/#/account';
+function finish(res: ServerResponse, result: LinkResult, portal = false) {
+  const back = portal ? account : helper;
+  const label = portal ? 'Вернуться в кабинет' : 'Вернуться в Telegram';
   const success = result.ok && result.roleAdded;
   const title = success
     ? 'Discord подключён'
@@ -26,15 +29,16 @@ p{color:#c4c6cf;overflow-wrap:anywhere;white-space:pre-line}a{color:#50e4d1;text
 .action{display:block;color:#071c18;background:#50e4d1;text-align:center;padding:15px 8px;border-radius:12px;font-weight:700;margin:26px 0 16px}
 small{font:bold 14px monospace;letter-spacing:.1em}</style>
 <main><small><a href="${club}">MONTANIUM</a> / DISCORD</small><h1>${title}</h1>
-<p>${safe(result.message)}</p><a class="action" href="${success ? chatUrl() : helper}">${success ? 'Открыть #гигачат' : 'Вернуться в Telegram'}</a>
-${success ? '<a href="' + helper + '">Проверить доступ в Telegram</a>' : '<p>Если браузер закрылся, открой /discord в Telegram-боте @montana_helper_bot.</p>'}
+<p>${safe(result.message)}</p><a class="action" href="${success ? chatUrl() : back}">${success ? 'Открыть #гигачат' : label}</a>
+${success ? '<a href="' + back + '">' + label + '</a>' : portal ? '' : '<p>Если браузер закрылся, открой /discord в Telegram-боте @montana_helper_bot.</p>'}
 </main></html>`);
 }
 
 type Complete = (
   uid: number,
   user: DiscordUserIdentity,
-  join: () => Promise<boolean>
+  join: () => Promise<boolean>,
+  portal: boolean
 ) => Promise<LinkResult>;
 type Options = Pick<
   typeof config.discord,
@@ -42,7 +46,7 @@ type Options = Pick<
 >;
 
 export class DiscordOAuth {
-  private entries = new Tickets<number>();
+  private entries = new Tickets<{ uid: number; portal: boolean }>();
   private sessions = new Tickets<{ uid: number; browser: string; ticket: string }>();
   private server?: Server;
 
@@ -61,15 +65,16 @@ export class DiscordOAuth {
     }
   }
 
-  link(uid: number) {
+  link(uid: number, portal = false) {
+    if (portal) this.entries.revoke((v) => v.uid === uid && v.portal);
     return new URL(
-      '/auth/discord/start?ticket=' + this.entries.issue(uid),
+      '/auth/discord/start?ticket=' + this.entries.issue({ uid, portal }),
       this.options.redirectUri
     ).href;
   }
 
   revoke(uid: number) {
-    this.entries.revoke((v) => v === uid);
+    this.entries.revoke((v) => v.uid === uid);
     this.sessions.revoke((v) => v.uid === uid);
   }
 
@@ -116,7 +121,7 @@ export class DiscordOAuth {
     const q = url.searchParams;
     if (url.pathname === '/auth/discord/start') {
       const ticket = q.get('ticket') || '';
-      const uid = this.entries.get(ticket);
+      const uid = this.entries.get(ticket)?.uid;
       if (!uid) return finish(res, expired);
       log.info('Discord OAuth opened', { telegramId: uid });
       const browser = nonce();
@@ -144,20 +149,25 @@ export class DiscordOAuth {
     }
     const state = q.get('state') || '';
     const current = this.sessions.get(state);
+    const entry = current && this.entries.get(current.ticket);
     if (
       !current ||
       !cookies.split(/;\s*/).includes(cookie + '=' + current.browser) ||
-      this.entries.get(current.ticket) !== current.uid
+      !entry ||
+      entry.uid !== current.uid
     )
       return finish(res, expired);
+    const done = (result: LinkResult) => finish(res, result, entry.portal);
     this.sessions.take(state);
     res.setHeader('Set-Cookie', cookie + '=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax');
     const code = q.get('code');
     if (q.has('error') || !code) {
       log.info('Discord OAuth cancelled', { telegramId: current.uid });
-      return finish(res, {
+      return done({
         ok: false,
-        message: 'Ты отменил вход. Можно попробовать снова или выбрать вход по коду.',
+        message: entry.portal
+          ? 'Ты отменил вход. Попробуй снова из кабинета.'
+          : 'Ты отменил вход. Можно попробовать снова или выбрать вход по коду.',
       });
     }
     const { clientId, clientSecret, redirectUri, botToken, guildId } = this.options;
@@ -178,30 +188,35 @@ export class DiscordOAuth {
         telegramId: current.uid,
         status: tokenResponse.status,
       });
-      return finish(res, retry);
+      return done(retry);
     }
     const token = (await tokenResponse.json()) as { access_token?: string };
-    if (!token.access_token) return finish(res, retry);
+    if (!token.access_token) return done(retry);
     const me = await fetch(api + '/users/@me', {
       headers: { Authorization: 'Bearer ' + token.access_token },
       redirect: 'error',
       signal: AbortSignal.timeout(8000),
     });
-    if (!me.ok) return finish(res, retry);
+    if (!me.ok) return done(retry);
     const user = (await me.json()) as DiscordUserIdentity;
-    if (!/^\d{15,22}$/.test(user.id) || !user.username) return finish(res, retry);
-    if (this.entries.take(current.ticket) !== current.uid) return finish(res, expired);
-    const result = await this.complete(current.uid, user, async () => {
-      const join = await fetch(api + '/guilds/' + guildId + '/members/' + user.id, {
-        method: 'PUT',
-        redirect: 'error',
-        signal: AbortSignal.timeout(9000),
-        headers: { Authorization: 'Bot ' + botToken, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ access_token: token.access_token }),
-      });
-      log.info('Discord OAuth guild join', { telegramId: current.uid, status: join.status });
-      return join.status === 201 || join.status === 204;
-    });
-    finish(res, result);
+    if (!/^\d{15,22}$/.test(user.id) || !user.username) return done(retry);
+    if (this.entries.take(current.ticket) !== entry) return done(expired);
+    const result = await this.complete(
+      current.uid,
+      user,
+      async () => {
+        const join = await fetch(api + '/guilds/' + guildId + '/members/' + user.id, {
+          method: 'PUT',
+          redirect: 'error',
+          signal: AbortSignal.timeout(9000),
+          headers: { Authorization: 'Bot ' + botToken, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ access_token: token.access_token }),
+        });
+        log.info('Discord OAuth guild join', { telegramId: current.uid, status: join.status });
+        return join.status === 201 || join.status === 204;
+      },
+      entry.portal
+    );
+    done(result);
   }
 }

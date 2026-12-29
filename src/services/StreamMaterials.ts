@@ -1,5 +1,5 @@
 import * as fs from 'fs';
-import TelegramBot from 'node-telegram-bot-api';
+import TelegramBot, * as BotApi from 'node-telegram-bot-api';
 import { log } from '../utils/logger';
 
 /**
@@ -35,7 +35,7 @@ export const JOIN_TEXT = 'Вступить в Montanium';
 
 export interface StreamDelivery {
   afterDocument(): Promise<void>;
-  offer(): Promise<{ text: string; button: TelegramBot.InlineKeyboardButton } | null>;
+  offer(): Promise<{ text: string; button: BotApi.InlineKeyboardButton } | null>;
 }
 
 export class StreamMaterials {
@@ -101,22 +101,24 @@ export class StreamMaterials {
     if (delivery) {
       await delivery.afterDocument();
       const offer = await delivery.offer();
-      if (offer) await this.bot.sendMessage(chatId, offer.text, {
-        reply_to_message_id: sent.message_id, disable_web_page_preview: true,
-        reply_markup: {inline_keyboard: [[offer.button]]},
-      });
-      log.info('Stream materials sent', {chatId});
+      if (offer)
+        await this.bot.sendMessage(chatId, offer.text, {
+          reply_parameters: { message_id: sent.message_id },
+          link_preview_options: { is_disabled: true },
+          reply_markup: { inline_keyboard: [[offer.button]] },
+        });
+      log.info('Stream materials sent', { chatId });
       return true;
     }
 
     const text = fs.readFileSync(this.settings.replyFile, 'utf8').trim();
-    const join: TelegramBot.InlineKeyboardButton =
+    const join: BotApi.InlineKeyboardButton =
       enrollmentId && ENROLLMENT_ID.test(enrollmentId) && this.settings.joinEvent
         ? { text: JOIN_TEXT, callback_data: `e:${enrollmentId}:${this.settings.joinEvent}` }
         : { text: JOIN_TEXT, url: this.settings.joinUrl };
     await this.bot.sendMessage(chatId, text, {
-      reply_to_message_id: sent.message_id,
-      disable_web_page_preview: true,
+      reply_parameters: { message_id: sent.message_id },
+      link_preview_options: { is_disabled: true },
       reply_markup: { inline_keyboard: [[join]] },
     });
     log.info('Stream materials sent', { chatId });

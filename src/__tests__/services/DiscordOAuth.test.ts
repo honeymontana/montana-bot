@@ -31,8 +31,8 @@ describe('Discord authorization callback', () => {
     server.close();
     jest.restoreAllMocks();
   });
-  async function begin(uid = 21) {
-    const link = new URL(server.link(uid));
+  async function begin(uid = 21, portal = false) {
+    const link = new URL(server.link(uid, portal));
     const r = await fetchLocal(base + link.pathname + link.search, { redirect: 'manual' });
     expect(r.status).toEqual(302);
     const auth = new URL(r.headers.get('location')!);
@@ -57,11 +57,27 @@ describe('Discord authorization callback', () => {
     const page = await r.text();
     expect(page).toContain('Discord подключён');
     expect(page).not.toContain('ephemeral');
-    expect(complete).toHaveBeenCalledWith(21, user, expect.any(Function));
+    expect(complete).toHaveBeenCalledWith(21, user, expect.any(Function), false);
     expect(api.mock.calls[2][0]).toMatch(/guilds\/7654\/members\/123456789123456789$/);
     expect(api.mock.calls[2][1].body).toBe(JSON.stringify({ access_token: 'ephemeral' }));
     await fetchLocal(path + '&code=x', { headers });
     expect(api).toHaveBeenCalledTimes(3);
+  });
+  it('binds a portal ticket to one account and returns to the fixed portal URL', async () => {
+    const old = await begin(45, true);
+    const current = await begin(45, true);
+    await fetchLocal(old.path + '&code=x', { headers: old.headers });
+    expect(api).not.toHaveBeenCalled();
+    api
+      .mockResolvedValueOnce(Response.json({ access_token: 'ephemeral' }))
+      .mockResolvedValueOnce(Response.json(user))
+      .mockResolvedValueOnce(new Response(null, { status: 201 }));
+    const page = await (
+      await fetchLocal(current.path + '&code=x', { headers: current.headers })
+    ).text();
+    expect(page).toContain('https://python.xmontana.com/#/account');
+    expect(page).not.toContain('ephemeral');
+    expect(complete).toHaveBeenCalledWith(45, user, expect.any(Function), true);
   });
   it('rejects missing cookies, a stale link, a mismatched session and cancellation before exchange', async () => {
     const a = await begin();

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import TelegramBot from 'node-telegram-bot-api';
+import TelegramBot, * as BotApi from 'node-telegram-bot-api';
 import {
   bridgeAcknowledgement,
   joinKeyboard,
@@ -26,7 +26,7 @@ const enrollment = '80aad202-dd1c-4a46-8897-adc4b955818e';
 const lead = { uid, enrollment, segment: 'work' as const, name: null };
 const publicChannel = '@montanium_demo';
 const botId = 777;
-const member = (status: string, id = uid) => ({ status, user: { id } }) as TelegramBot.ChatMember;
+const member = (status: string, id = uid) => ({ status, user: { id } }) as BotApi.ChatMember;
 const tempDirectories: string[] = [];
 
 afterEach(() => {
@@ -155,7 +155,7 @@ function tap(action: string, receipt = 42) {
       data: `e:${enrollment}:${action}`,
       message: { message_id: 14, chat: { id: uid, type: 'private' } },
     },
-  } as TelegramBot.Update;
+  } as BotApi.Update;
 }
 
 function acknowledgement(action: string) {
@@ -172,7 +172,7 @@ function freeStart(source: string) {
     update_id: 8,
     message: { message_id: 13, text: '/start ' + source,
       from: { id: uid, first_name: 'Viewer' }, chat: { id: uid, type: 'private' } },
-  } as TelegramBot.Update;
+  } as BotApi.Update;
 }
 
 it('opens the free lesson through one survey message and copies it only after the subscription check', async () => {

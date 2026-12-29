@@ -1,5 +1,5 @@
 import axios, { AxiosInstance } from 'axios';
-import TelegramBot from 'node-telegram-bot-api';
+import TelegramBot, * as BotApi from 'node-telegram-bot-api';
 import { log } from '../utils/logger';
 import type { LessonReceipt } from './MontaniumFreeLessonCopy';
 import type { WorkQaStatus } from './WorkQaCampaign';
@@ -35,13 +35,13 @@ export interface CrmBridgeSettings {
   callbackPrefixes: string;
 }
 
-type UpdateProcessor = (update: TelegramBot.Update) => void;
+type UpdateProcessor = (update: BotApi.Update) => void;
 type BridgeBot = Pick<TelegramBot, 'processUpdate' | 'answerCallbackQuery'>;
 
 export interface BridgeActions {
-  accepts(update: TelegramBot.Update): boolean;
-  prepare?(update: TelegramBot.Update): TelegramBot.Update;
-  handle(update: TelegramBot.Update, reply: unknown, original?: TelegramBot.Update): Promise<void>;
+  accepts(update: BotApi.Update): boolean;
+  prepare?(update: BotApi.Update): BotApi.Update;
+  handle(update: BotApi.Update, reply: unknown, original?: BotApi.Update): Promise<void>;
 }
 
 export type CopyBundleResult =
@@ -95,7 +95,7 @@ export class CrmBridge {
   }
 
   /** True when the update belongs to a CRM funnel and must not reach the bot's own handlers. */
-  matches(update: TelegramBot.Update): boolean {
+  matches(update: BotApi.Update): boolean {
     const callback = update.callback_query;
     if (callback) {
       const data = callback.data ?? '';
@@ -217,7 +217,7 @@ export class CrmBridge {
   }
 
   /** Delivers the raw update. GigaCRM deduplicates by update_id, so retries are safe. */
-  async forward(update: TelegramBot.Update, onReply?: (reply: unknown) => void): Promise<boolean> {
+  async forward(update: BotApi.Update, onReply?: (reply: unknown) => void): Promise<boolean> {
     const attempts = this.options.attempts ?? 3;
     const timeout = this.options.timeoutMs ?? 5000;
     for (let attempt = 1; attempt <= attempts; attempt++) {
@@ -258,7 +258,7 @@ export class CrmBridge {
   }
 }
 
-export function isForwardablePrivateMessage(update: TelegramBot.Update): boolean {
+export function isForwardablePrivateMessage(update: BotApi.Update): boolean {
   if (update.callback_query) return false;
   const message = update.message;
   if (!message || message.chat?.type !== 'private') return false;
@@ -284,12 +284,12 @@ export function isForwardablePrivateMessage(update: TelegramBot.Update): boolean
 export function attachCrmBridge(
   bot: BridgeBot,
   bridge: CrmBridge,
-  onForward?: (update: TelegramBot.Update) => boolean | void,
+  onForward?: (update: BotApi.Update) => boolean | void,
   actions?: BridgeActions,
-  forwardMessage?: (update: TelegramBot.Update) => boolean
+  forwardMessage?: (update: BotApi.Update) => boolean
 ): void {
   const processUpdate: UpdateProcessor = bot.processUpdate.bind(bot);
-  bot.processUpdate = (update: TelegramBot.Update): void => {
+  bot.processUpdate = (update: BotApi.Update): void => {
     const managed = actions?.accepts(update) === true;
     if (!managed && !bridge.matches(update)) {
       if (forwardMessage?.(update) === true) {

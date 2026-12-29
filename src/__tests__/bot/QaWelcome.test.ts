@@ -1,7 +1,7 @@
-import TelegramBot from 'node-telegram-bot-api';
+import type * as BotApi from 'node-telegram-bot-api';
 import { MontanaBot } from '../../bot/MontanaBot';
 
-function message(text: string): TelegramBot.Message {
+function message(text: string): BotApi.Message {
   return {
     message_id: 1,
     date: 0,
@@ -20,7 +20,7 @@ function setup(isInMainGroup = false) {
     userRepo: { create: jest.fn().mockResolvedValue(undefined) },
     membershipService: { checkMainGroupMembership },
     campaign: { opt },
-  }) as { handleStart(msg: TelegramBot.Message, param?: string): Promise<void> };
+  }) as { handleStart(msg: BotApi.Message, param?: string): Promise<void> };
   return { helper, sendMessage, opt };
 }
 

@@ -1,23 +1,23 @@
-import TelegramBot from 'node-telegram-bot-api';
+import TelegramBot, * as BotApi from 'node-telegram-bot-api';
 import { AxiosInstance } from 'axios';
 import { attachCrmBridge, CrmBridge } from '../../services/CrmBridge';
 
 const URL = 'https://crm.example.test/api/v1/telegram/bot-1';
 
-function startUpdate(text: string, chatType = 'private', updateId = 100): TelegramBot.Update {
+function startUpdate(text: string, chatType = 'private', updateId = 100): BotApi.Update {
   return {
     update_id: updateId,
     message: {
       message_id: 1,
       date: 0,
       text,
-      chat: { id: 42, type: chatType as TelegramBot.ChatType },
+      chat: { id: 42, type: chatType as BotApi.Chat["type"] },
       from: { id: 42, is_bot: false, first_name: 'Nick' },
     },
   };
 }
 
-function callbackUpdate(data: string, updateId = 200): TelegramBot.Update {
+function callbackUpdate(data: string, updateId = 200): BotApi.Update {
   return {
     update_id: updateId,
     callback_query: {
@@ -116,7 +116,7 @@ describe('CrmBridge.matches', () => {
   });
 
   it('ignores updates without message or callback', () => {
-    expect(crm.matches({ update_id: 1 } as TelegramBot.Update)).toBe(false);
+    expect(crm.matches({ update_id: 1 } as BotApi.Update)).toBe(false);
   });
 });
 

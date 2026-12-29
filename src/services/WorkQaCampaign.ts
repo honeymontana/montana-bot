@@ -1,4 +1,4 @@
-import type TelegramBot from 'node-telegram-bot-api';
+import TelegramBot, * as BotApi from 'node-telegram-bot-api';
 import { WorkQaRepository, type WorkQaJob } from '../repositories/WorkQaRepository';
 import { log } from '../utils/logger';
 import { copyStore } from './DynamicCopyStore';
@@ -82,10 +82,10 @@ export class WorkQaCampaign {
       await this.repo.close(job, new Date(this.now()), 'qa_finished');
       return;
     }
-    let sent: TelegramBot.Message;
+    let sent: BotApi.Message;
     try {
       sent = await this.options.bot.sendMessage(job.uid, message.text, {
-        disable_web_page_preview: true,
+        link_preview_options: { is_disabled: true },
         reply_markup: {
           inline_keyboard: [[{
             text: message.button,

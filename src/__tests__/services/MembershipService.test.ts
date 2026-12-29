@@ -1,4 +1,4 @@
-import TelegramBot from 'node-telegram-bot-api';
+import TelegramBot, * as BotApi from 'node-telegram-bot-api';
 import { MembershipService } from '../../services/MembershipService';
 import { UserRepository } from '../../repositories/UserRepository';
 import { GroupRepository } from '../../repositories/GroupRepository';
@@ -38,7 +38,7 @@ describe('MembershipService', () => {
       const mockMember = {
         status: 'member',
         user: { id: userId },
-      } as TelegramBot.ChatMember;
+      } as BotApi.ChatMember;
 
       mockBot.getChatMember.mockResolvedValue(mockMember);
 
@@ -54,7 +54,7 @@ describe('MembershipService', () => {
       const mockMember = {
         status: 'left',
         user: { id: userId },
-      } as TelegramBot.ChatMember;
+      } as BotApi.ChatMember;
 
       mockBot.getChatMember.mockResolvedValue(mockMember);
 
@@ -83,14 +83,14 @@ describe('MembershipService', () => {
       is_bot: false,
       first_name: 'Test',
       username: 'testuser',
-    } as TelegramBot.User;
+    } as BotApi.User;
 
-    it.skip('should approve join request if user is in main group', async () => {
+    it('should approve join request if user is in main group', async () => {
       // Mock main group membership check
       mockBot.getChatMember.mockResolvedValue({
         status: 'member',
         user: userInfo,
-      } as TelegramBot.ChatMember);
+      } as BotApi.ChatMember);
 
       // Mock user creation
       mockUserRepo.create.mockResolvedValue({
@@ -107,7 +107,7 @@ describe('MembershipService', () => {
         id: chatId,
         type: 'supergroup',
         title: 'Test Group',
-      } as TelegramBot.Chat);
+      } as BotApi.ChatFullInfo);
 
       mockGroupRepo.create.mockResolvedValue({
         id: 'group-1',
@@ -118,6 +118,8 @@ describe('MembershipService', () => {
         is_permanent: false,
       });
 
+      mockUserRepo.getUserGroups.mockResolvedValue([]);
+      mockGroupRepo.isGroupAccessible.mockResolvedValue(true);
       // Mock adding user to group
       mockUserRepo.addToGroup.mockResolvedValue();
 
@@ -136,7 +138,7 @@ describe('MembershipService', () => {
       mockBot.getChatMember.mockResolvedValue({
         status: 'left',
         user: userInfo,
-      } as TelegramBot.ChatMember);
+      } as BotApi.ChatMember);
 
       const result = await membershipService.processJoinRequest(userId, chatId, userInfo);
 
@@ -195,7 +197,7 @@ describe('MembershipService', () => {
       expect(mockBot.banChatMember).not.toHaveBeenCalled(); // Test mode doesn't ban
     });
 
-    it.skip('should remove user from all managed groups in production mode', async () => {
+    it('should remove user from all managed groups in production mode', async () => {
       const userId = 123456;
 
       // Mock user info
@@ -230,8 +232,7 @@ describe('MembershipService', () => {
       mockBot.banChatMember.mockResolvedValue(true);
       mockBot.unbanChatMember.mockResolvedValue(true);
 
-      // Mock removing from all groups
-      mockUserRepo.removeFromAllGroups.mockResolvedValue(2);
+      mockUserRepo.removeFromGroup.mockResolvedValue(true);
 
       await membershipService.handleMainGroupLeave(userId, false);
 
@@ -244,7 +245,9 @@ describe('MembershipService', () => {
       expect(mockBot.unbanChatMember).toHaveBeenCalledTimes(2);
 
       // Should remove from all groups in database
-      expect(mockUserRepo.removeFromAllGroups).toHaveBeenCalledWith(userId, expect.anything());
+      expect(mockUserRepo.removeFromGroup).toHaveBeenCalledTimes(2);
+      expect(mockUserRepo.removeFromGroup).toHaveBeenCalledWith(userId, 'group-1');
+      expect(mockUserRepo.removeFromGroup).toHaveBeenCalledWith(userId, 'group-2');
     });
   });
 });

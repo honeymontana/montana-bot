@@ -267,8 +267,8 @@ export class DiscordService {
     try {
       if (this.client.user && this.client.user.id !== config.discord.clientId)
         throw new Error('Discord application mismatch');
-      const oauth = new DiscordOAuth(config.discord, (uid, user, join) =>
-        this.bind(uid, user, join)
+      const oauth = new DiscordOAuth(config.discord, (uid, user, join, portal) =>
+        this.bind(uid, user, join, undefined, portal)
       );
       await oauth.listen(config.discord.oauthPort);
       this.oauth = oauth;
@@ -278,8 +278,8 @@ export class DiscordService {
     }
   }
 
-  oauthLink(uid: number) {
-    return this.oauth?.link(uid);
+  oauthLink(uid: number, portal = false) {
+    return this.oauth?.link(uid, portal);
   }
 
   prepareConfirmation(uid: number, ticket: string) {
@@ -450,7 +450,8 @@ export class DiscordService {
     uid: number,
     user: DiscordUserIdentity,
     join?: () => Promise<boolean>,
-    challenge?: PendingDiscordVerification
+    challenge?: PendingDiscordVerification,
+    portal = false
   ): Promise<LinkResult> {
     if (this.busy.has(uid) || this.claiming.has(user.id))
       return {
@@ -535,8 +536,10 @@ export class DiscordService {
       });
       const message = roleAdded
         ? 'Готово! Открой #гигачат в Montanium и поздоровайся с ребятами.'
-        : 'Discord привязан, но доступ пока не выдан. Через минуту нажми «Проверить доступ» в Telegram.';
-      if (this.bot)
+        : portal
+          ? 'Аккаунт привязан. Обнови статус Discord в кабинете через минуту.'
+          : 'Discord привязан, но доступ пока не выдан. Через минуту нажми «Проверить доступ» в Telegram.';
+      if (this.bot && !portal)
         await this.bot
           .sendMessage(uid, message, {
             reply_markup: {
@@ -624,7 +627,7 @@ export class DiscordService {
 
       await this.bot.sendMessage(config.telegram.mainGroupId, message, {
         parse_mode: 'Markdown',
-        disable_web_page_preview: true,
+        link_preview_options: { is_disabled: true },
       });
 
       log.info('Sent Montana voice join notification to Telegram');
@@ -672,7 +675,7 @@ export class DiscordService {
 
         await this.bot.sendMessage(config.telegram.mainGroupId, message, {
           parse_mode: 'Markdown',
-          disable_web_page_preview: true,
+          link_preview_options: { is_disabled: true },
         });
 
         log.info('Sent voice count notification to Telegram', { count: totalPeople });

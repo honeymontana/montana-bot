@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import TelegramBot from 'node-telegram-bot-api';
+import TelegramBot, * as BotApi from 'node-telegram-bot-api';
 import { log } from '../utils/logger';
 import { Due, HOUR, Lead, MontaniumRepository } from '../repositories/MontaniumRepository';
 import type { CourseLead } from '../repositories/EvergreenPythonRepository';
@@ -94,10 +94,10 @@ interface FreeLessonOptions {
   januarySchoolUrl: string;
 }
 
-function verified(update: TelegramBot.Update) {
+function verified(update: BotApi.Update) {
   const callback = update.callback_query;
   const message = update.message ?? callback?.message;
-  const sender = callback?.from ?? message?.from;
+  const sender = callback?.from ?? update.message?.from;
   if (
     !sender ||
     sender.is_bot ||
@@ -107,7 +107,13 @@ function verified(update: TelegramBot.Update) {
   )
     return null;
   const name = [sender.first_name, sender.last_name].filter(Boolean).join(' ').trim() || null;
-  return { uid: sender.id, name, text: message.text, data: callback?.data, messageId: message.message_id };
+  return {
+    uid: sender.id,
+    name,
+    text: update.message?.text,
+    data: callback?.data,
+    messageId: message.message_id,
+  };
 }
 
 export function bridgeAcknowledgement(
@@ -133,7 +139,7 @@ function callbackData(lead: Lead, action: string, standalone: string): string {
   return lead.enrollment ? `${prefix}:${lead.enrollment}:${action}` : standalone;
 }
 
-export function questionButton(): TelegramBot.InlineKeyboardButton {
+export function questionButton(): BotApi.InlineKeyboardButton {
   return { text: 'Задать вопрос', callback_data: 'menu_question' };
 }
 
@@ -141,7 +147,7 @@ export function joinKeyboard(
   lead: Lead,
   label = adventButtons().join,
   action = 'join'
-): TelegramBot.InlineKeyboardButton {
+): BotApi.InlineKeyboardButton {
   return {
     text: label,
     callback_data: callbackData(lead, action, fallbackJoin),
@@ -254,7 +260,7 @@ export class MontaniumCampaign implements BridgeActions {
         this.bot.getChat(chatId),
         this.bot.getChatMember(chatId, self.id),
       ]);
-      const activeUsernames = (storage as TelegramBot.Chat & { active_usernames?: string[] }).active_usernames;
+      const activeUsernames = (storage as BotApi.Chat & { active_usernames?: string[] }).active_usernames;
       const privateStorage = ['group', 'supergroup', 'channel'].includes(storage.type)
         && !storage.username && !activeUsernames?.length;
       if (!privateStorage || !['administrator', 'creator'].includes(storageMember.status)) {
@@ -299,7 +305,7 @@ export class MontaniumCampaign implements BridgeActions {
     return null;
   }
 
-  accepts(update: TelegramBot.Update) {
+  accepts(update: BotApi.Update) {
     const input = verified(update);
     if (!input) return false;
     if (!input.data && (input.text === '/start materials' || (this.freeLesson && lessonSource(input.text))
@@ -317,7 +323,7 @@ export class MontaniumCampaign implements BridgeActions {
     );
   }
 
-  prepare(update: TelegramBot.Update): TelegramBot.Update {
+  prepare(update: BotApi.Update): BotApi.Update {
     const callback = update.callback_query;
     if (callback?.data?.startsWith('q:') && this.accepts(update)) {
       return { ...update, callback_query: { ...callback, data: `e${callback.data.slice(1)}` } };
@@ -342,7 +348,7 @@ export class MontaniumCampaign implements BridgeActions {
       || Boolean(this.workQa && surveyCallback.test(action));
   }
 
-  async handle(update: TelegramBot.Update, reply: unknown, original?: TelegramBot.Update) {
+  async handle(update: BotApi.Update, reply: unknown, original?: BotApi.Update) {
     const input = verified(update);
     if (!input) return;
     if (input.text === '/start materials' && !input.data) {
@@ -492,7 +498,7 @@ export class MontaniumCampaign implements BridgeActions {
     }
   }
 
-  async localCallback(query: TelegramBot.CallbackQuery): Promise<boolean> {
+  async localCallback(query: BotApi.CallbackQuery): Promise<boolean> {
     if (![fallbackJoin, fallbackPdf, fallbackLesson, fallbackExistingLesson, fallbackBonus].includes(query.data ?? '')) return false;
     if (
       query.from.is_bot ||
@@ -623,7 +629,7 @@ export class MontaniumCampaign implements BridgeActions {
   }
 
   private async editLessonScreen(
-    uid: number, messageId: number, text: string, buttons: TelegramBot.InlineKeyboardButton[][]
+    uid: number, messageId: number, text: string, buttons: BotApi.InlineKeyboardButton[][]
   ) {
     try {
       await this.bot.editMessageText(text, {
@@ -723,7 +729,7 @@ export class MontaniumCampaign implements BridgeActions {
           return;
         }
         const { januaryPaymentUrl, januaryModuleUrl, januarySchoolUrl } = this.freeLesson;
-        const keyboard: TelegramBot.InlineKeyboardButton[][] = [];
+        const keyboard: BotApi.InlineKeyboardButton[][] = [];
         keyboard.push([
           { text: buttons.payment, url: januaryPaymentUrl ? januaryPaymentUrl : paymentUrl() },
         ]);
@@ -878,12 +884,12 @@ export class MontaniumCampaign implements BridgeActions {
       }]];
     }
     const campaign = job.touch === 'B1' || job.touch === 'B2';
-    const button: TelegramBot.InlineKeyboardButton = campaign
+    const button: BotApi.InlineKeyboardButton = campaign
       ? joinKeyboard(job, label, `broadcast_join.${job.touch.toLowerCase()}`)
       : job.touch.startsWith('J') && now < offerEnd()
         ? { text: label, url: paymentUrl() }
         : joinKeyboard(job, label);
-    const rows: TelegramBot.InlineKeyboardButton[][] = [[button]];
+    const rows: BotApi.InlineKeyboardButton[][] = [[button]];
     if (job.touch === 'J1') rows.push([questionButton()]);
     if (job.touch === 'FL0') {
       rows.push([{
