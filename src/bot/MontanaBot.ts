@@ -45,6 +45,7 @@ export class MontanaBot {
   private join: JoinButton | null = null;
   private oldOffer: OldOfferService | null = null;
   private discordSyncInterval: NodeJS.Timeout | null = null;
+  private cancelDiscordReady?: () => void;
 
   constructor() {
     this.bot = new TelegramBot(config.bot.token, {
@@ -201,8 +202,8 @@ export class MontanaBot {
       }
 
       await this.discordService.startOAuth();
-      // Start periodic Discord role sync
-      this.startDiscordRoleSync();
+      // Do not block Telegram or run a role sync before Discord has its guilds.
+      this.cancelDiscordReady = this.discordService.whenReady(() => this.startDiscordRoleSync());
       log.info('Discord integration initialized successfully');
     } catch (error) {
       log.error('Failed to initialize Discord integration', error);
@@ -1492,13 +1493,15 @@ export class MontanaBot {
   }
 
   private startDiscordRoleSync(): void {
-    if (!this.discordService) {
+    if (!this.discordService || this.discordSyncInterval) {
       return;
     }
 
     const intervalMs = config.telegram.checkIntervalMinutes * 60 * 1000;
-
+    let running = false;
     const runDiscordSync = async (isInitialSync = false) => {
+      if (running) return;
+      running = true;
       try {
         if (!this.discordService) {
           log.warn('Discord service not available, skipping sync');
@@ -1517,8 +1520,7 @@ export class MontanaBot {
         } else {
           log.error('Discord role sync failed');
 
-          // Only notify admins about failures during periodic sync, not initial sync
-          // (initial sync often fails due to Discord bot not being connected yet)
+          // Keep the existing policy of notifying admins only on periodic failures.
           if (!isInitialSync) {
             for (const adminId of config.telegram.adminIds) {
               try {
@@ -1534,6 +1536,8 @@ export class MontanaBot {
         }
       } catch (error) {
         log.error('Discord role sync error - will retry on next interval', error);
+      } finally {
+        running = false;
       }
     };
 
@@ -1864,6 +1868,8 @@ export class MontanaBot {
   }
 
   async stop(): Promise<void> {
+    this.cancelDiscordReady?.();
+    this.cancelDiscordReady = undefined;
     this.portal?.close();
     copyStore.stopPolling();
     await this.campaign?.stop();

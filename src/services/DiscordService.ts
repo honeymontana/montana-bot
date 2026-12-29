@@ -708,6 +708,18 @@ export class DiscordService {
     }
   }
 
+  // Discord login can finish before the initial guild cache is ready.
+  whenReady(callback: () => void): () => void {
+    if (this.isReady()) {
+      callback();
+      return () => undefined;
+    }
+    this.client.once('clientReady', callback);
+    return () => {
+      this.client.off('clientReady', callback);
+    };
+  }
+
   /**
    * Disconnect from Discord
    */
