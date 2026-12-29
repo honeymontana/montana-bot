@@ -1,3 +1,4 @@
+import type { AudienceSnapshot } from './MontaniumAudience';
 import axios, { AxiosInstance } from 'axios';
 import TelegramBot, * as BotApi from 'node-telegram-bot-api';
 import { log } from '../utils/logger';
@@ -112,8 +113,16 @@ export class CrmBridge {
   }
 
   async reportLesson(receipt: LessonReceipt): Promise<boolean> {
+    return this.report('montanium-delivery', receipt);
+  }
+
+  async reportAudience(snapshot: AudienceSnapshot): Promise<boolean> {
+    return this.report('montanium-audience', snapshot);
+  }
+
+  private async report(path: string, receipt: LessonReceipt | AudienceSnapshot): Promise<boolean> {
     const url = new URL(this.options.url);
-    url.pathname = url.pathname.replace(/\/$/, '') + '/montanium-delivery';
+    url.pathname = url.pathname.replace(/\/$/, '') + '/' + path;
     try {
       const response = await this.http.post<{ ok?: boolean }>(url.toString(), receipt, {
         headers: {

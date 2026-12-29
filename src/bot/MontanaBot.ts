@@ -1,3 +1,4 @@
+import { startAudienceSync } from '../services/MontaniumAudience';
 import { discordMenu } from './DiscordMenu';
 import { adminHelp, ask, cabinet, memberButtons, recheck, visibleCommands } from './PortalMenu';
 import TelegramBot, * as BotApi from 'node-telegram-bot-api';
@@ -45,6 +46,7 @@ export class MontanaBot {
   private join: JoinButton | null = null;
   private oldOffer: OldOfferService | null = null;
   private discordSyncInterval: NodeJS.Timeout | null = null;
+  private cancelAudienceSync?: () => void;
   private cancelDiscordReady?: () => void;
 
   constructor() {
@@ -175,6 +177,12 @@ export class MontanaBot {
     this.oldOffer?.start();
     await this.campaign?.start();
     await this.bot.startPolling();
+    const campaign = this.campaign;
+    if (campaign && this.crmBridge && !this.cancelAudienceSync) {
+      this.cancelAudienceSync = startAudienceSync(
+        this.crmBridge, config.telegram.mainGroupId, () => campaign.subscriptionIds()
+      );
+    }
 
     // Start periodic sync
     this.startPeriodicSync();
@@ -1872,6 +1880,8 @@ export class MontanaBot {
     this.cancelDiscordReady = undefined;
     this.portal?.close();
     copyStore.stopPolling();
+    this.cancelAudienceSync?.();
+    this.cancelAudienceSync = undefined;
     await this.campaign?.stop();
     this.oldOffer?.stop();
 
