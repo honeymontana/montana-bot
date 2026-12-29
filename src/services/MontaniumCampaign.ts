@@ -759,6 +759,13 @@ export class MontaniumCampaign implements BridgeActions {
     }
   }
 
+  subscriptionIds(): number[] {
+    const ids = new Set(this.productIds);
+    const current = tributeSubscriptionId(paymentUrl());
+    if (current !== null) ids.add(current);
+    return [...ids];
+  }
+
   private async access(uid: number): Promise<'inside' | 'outside' | 'unknown'> {
     try {
       const [records, member, granted] = await Promise.allSettled([
@@ -768,11 +775,11 @@ export class MontaniumCampaign implements BridgeActions {
       ]);
       const status =
         member.status === 'fulfilled' ? membershipStatus(member.value, uid) : 'unknown';
-      const dynamicPaymentId = tributeSubscriptionId(paymentUrl());
+      const products = this.subscriptionIds();
       const relevant =
         records.status === 'fulfilled'
           ? records.value.filter(
-              (r) => this.productIds.has(r.subscriptionId) || r.subscriptionId === dynamicPaymentId
+              (r) => products.includes(r.subscriptionId)
             )
           : [];
       if (

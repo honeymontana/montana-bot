@@ -302,3 +302,15 @@ describe('attachCrmBridge', () => {
     expect(post).toHaveBeenCalledTimes(1);
   });
 });
+
+it('reports the audience to the authenticated helper endpoint without redirects', async () => {
+  const { http, post } = httpReturning();
+  post.mockResolvedValueOnce({ status: 200, data: { ok: true } }).mockRejectedValueOnce(new Error());
+  const snapshot = { chat_id: -501, members: [1, 2], grants: [3], products: [5], observed_at: 1700000000 };
+  const crm = bridge(http);
+  expect(await crm.reportAudience(snapshot)).toBe(true);
+  expect(post).toHaveBeenCalledWith(URL + '/montanium-audience', snapshot, expect.objectContaining({
+    maxRedirects: 0, headers: expect.objectContaining({ 'X-Telegram-Bot-Api-Secret-Token': 's3cret' }),
+  }));
+  expect(await crm.reportAudience(snapshot)).toBe(false);
+});
