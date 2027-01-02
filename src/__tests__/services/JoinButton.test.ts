@@ -44,6 +44,17 @@ describe('JoinButton', () => {
     expect(sendMessage.mock.calls[1][1]).toBe('новый текст');
   });
 
+  it('uses the January tariff instead of the legacy local offer after the cutoff', async () => {
+    const { bot, sendMessage } = fakeBot();
+    const join = new JoinButton(
+      bot,
+      { event: 'join', textFile: '', url: URL },
+      () => Date.parse('2027-01-02T00:00:00+03:00')
+    );
+    await join.send(42);
+    expect(sendMessage.mock.calls[0][1]).toBe('3 месяца за 2290р\n\nнавсегда за 9990р');
+  });
+
   it('ignores a double tap and falls back to the default text', async () => {
     const { bot, sendMessage } = fakeBot();
     let clock = 0;

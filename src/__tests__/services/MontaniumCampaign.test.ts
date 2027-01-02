@@ -260,7 +260,7 @@ it('switches to the January prices and keeps the school link private until verif
   const [first, second] = [bot.sendMessage.mock.lastCall, await campaign.handle(tap('join', 43),
     lessonAck('join', { segment: 'school', school_verified: true })).then(() => bot.sendMessage.mock.lastCall)];
   expect(first?.[1]).toContain('2290р');
-  expect(first?.[1]).toContain('9900р');
+  expect(first?.[1]).toContain('9990р');
   expect(first?.[1]).toContain('2500р');
   expect(first?.[1]).not.toContain('4900р');
   expect(JSON.stringify(first?.[2])).not.toContain('3900р');
@@ -459,7 +459,7 @@ it('reuses the main checkout from January when no separate link exists and avoid
   await campaign.handle(tap('join'), lessonAck('join'));
   const [, text, opts] = bot.sendMessage.mock.lastCall!;
   expect(text).toContain('2290р');
-  expect(text).toContain('9900р');
+  expect(text).toContain('9990р');
   expect(text).not.toMatch(/4900р|2990р|2500р/);
   expect(opts.reply_markup.inline_keyboard).toEqual([
     [{ text: expect.any(String), url: PAYMENT_URL }],
@@ -510,11 +510,11 @@ it('keeps the approved payment screen short and renders job overrides across the
       expect(text).not.toMatch(/4900р|2990р|320р|4580р|5000р|декабре|\{\{/);
       if (touch === 'J2' || touch === 'D4') {
         expect(text).toContain('2290р');
-        expect(text).toContain('9900р');
+        expect(text).toContain('9990р');
         expect(text).not.toContain('полгода');
       } else {
         expect(text).toBe(campaign['scheduledCopy']({ ...lead, touch }, OFFER_END - 1).text);
-        expect(text).not.toMatch(/2290р|9900р/);
+        expect(text).not.toMatch(/2290р|9900р|9990р/);
       }
     }
   }

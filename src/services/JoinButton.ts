@@ -1,5 +1,6 @@
 import { MONTANIUM_COPY_DEFAULTS } from './montaniumCopyDefaults';
-import { currentOfferCopy } from './MontaniumFreeLessonCopy';
+import { offerEnd } from './MontaniumCopy';
+import { lessonPrices, currentOfferCopy } from './MontaniumFreeLessonCopy';
 import * as fs from 'fs';
 import TelegramBot from 'node-telegram-bot-api';
 import { log } from '../utils/logger';
@@ -58,7 +59,8 @@ export class JoinButton {
     const buttonText = copyStore.hasRemote('montanium-advent')
       ? copyStore.advent().buttons.payment
       : JOIN_BUTTON_TEXT;
-    await this.bot.sendMessage(chatId, currentOfferCopy(this.text(), now), {
+    const text = now >= offerEnd() ? lessonPrices(now) : currentOfferCopy(this.text(), now);
+    await this.bot.sendMessage(chatId, text, {
       link_preview_options: { is_disabled: true },
       reply_markup: { inline_keyboard: [[{ text: buttonText, url: this.settings.url }]] },
     });
@@ -66,7 +68,7 @@ export class JoinButton {
     return true;
   }
 
-  /** The file is read on every tap, so a text edit applies without a restart. */
+  /** The file contains the old offer. Only read it before the deadline. */
   private text(): string {
     if (this.settings.textFile) {
       try {

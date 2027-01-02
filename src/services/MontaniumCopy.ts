@@ -13,7 +13,7 @@ export function evergreenTouch(touch: Touch): touch is EvergreenTouch {
 
 export const OFFER_END = Date.parse('2026-12-31T23:59:00+03:00');
 export const JANUARY_START = Date.parse('2027-01-01T00:00:00+03:00');
-export const JANUARY_FOREVER_PRICE = '9900р';
+export const JANUARY_FOREVER_PRICE = '9990р';
 export const BROADCAST_WINDOWS = {
   B1: [Date.parse('2026-12-10T00:00:00+03:00'), Date.parse('2026-12-11T00:00:00+03:00')],
   B2: [Date.parse('2026-12-12T00:00:00+03:00'), Date.parse('2026-12-14T00:00:00+03:00')],
@@ -54,7 +54,7 @@ export function januaryOfferText(now: number): string {
 export function endsAt(touch: Touch, evergreen = false): number {
   if (touch === 'B1' || touch === 'B2') return BROADCAST_WINDOWS[touch][1];
   const end = offerEnd();
-  if (touch === 'L1') return end;
+  if (touch === 'L1' || touch === 'D4' || touch === 'J2') return end;
   return evergreen || evergreenTouch(touch) || touch.startsWith('FL') || touch === 'L15' || touch === 'BFL'
     ? Infinity : end;
 }
