@@ -93,7 +93,8 @@ export function practiceFollowup(name: string | null, hadPdf: boolean, now: numb
 
 export function currentOfferCopy(text: string, now: number): string {
   // The new price replaces an existing offer. Educational copy has no price footer.
-  if (now < offerEnd() || !/4900р|2290р|9900р/.test(text)) return text;
-  const paragraphs = text.split(/\n\n/).filter(paragraph => !/4900р|2290р|9900р/.test(paragraph));
+  const price = /4900р|2290р|9900р|9990р/;
+  if (now < offerEnd() || !price.test(text)) return text;
+  const paragraphs = text.split(/\n\n/).filter((paragraph) => !price.test(paragraph));
   return [...paragraphs, lessonPrices(now)].join('\n\n');
 }

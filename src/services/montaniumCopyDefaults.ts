@@ -44,8 +44,8 @@ export const MONTANIUM_COPY_DEFAULTS = {
     },
     prices: {
       before_deadline: '3 месяца за 2290р\n\nнавсегда за 4900р, с 1 января за 9900р',
-      transition: '3 месяца по-прежнему стоят 2290р\n\nс 1 января навсегда будет стоить 9900р',
-      january: '3 месяца за 2290р\n\nнавсегда за 9900р',
+      transition: '3 месяца по-прежнему стоят 2290р\n\nс 1 января навсегда будет стоить 9990р',
+      january: '3 месяца за 2290р\n\nнавсегда за 9990р',
     },
     buttons: {
       watch_free: 'Открыть бесплатный урок · 8 минут',
@@ -308,7 +308,7 @@ export const MONTANIUM_COPY_DEFAULTS = {
     deadlines: {
       offer_end_iso: '2026-12-31T23:59:00+03:00',
       january_start_iso: '2027-01-01T00:00:00+03:00',
-      january_forever_price: '9900р',
+      january_forever_price: '9990р',
     },
     old_offer: {
       prices: {

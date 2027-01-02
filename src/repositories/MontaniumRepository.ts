@@ -380,7 +380,7 @@ export class MontaniumRepository {
     await pool.query(
       `UPDATE montanium_v10_delivery SET status='expired',changed_at=$1
       WHERE status='pending' AND ($1::timestamptz >= $2 AND
-        (touch='L1' OR NOT $5::boolean AND touch IN ('D1','D2','D3','D4','J1','J2'))
+        (touch IN ('L1','D4','J2') OR NOT $5::boolean AND touch IN ('D1','D2','D3','J1'))
         OR touch='B1' AND $1 >= $3 OR touch='B2' AND $1 >= $4)`,
       [at, new Date(offerEnd()), new Date(endsAt('B1')), new Date(endsAt('B2')), this.evergreen]
     );

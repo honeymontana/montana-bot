@@ -13,6 +13,30 @@ withPostgres('Montanium delivery in PostgreSQL', () => {
   const due = async (after: number, sender = repo) =>
     (await sender.due(at(after))).filter((job) => job.uid === lead.uid);
 
+  it('expires only the old PDF and price repeats at cutoff', async () => {
+    const evergreen = new MontaniumRepository(true);
+    await evergreen.anchor(lead, 'pdf', at(0));
+    await evergreen.anchor(lead, 'join', at(0));
+    await evergreen.expire(new Date(OFFER_END));
+    const status = await pool.query(
+      "SELECT touch FROM montanium_v10_delivery WHERE telegram_id=$1 AND status='expired' ORDER BY touch",
+      [lead.uid]
+    );
+    expect(status.rows.map(row => row.touch)).toEqual(['D4', 'J2']);
+  });
+
+  it('keeps other guide and checkout touches but never schedules D4 or J2 after cutoff', async () => {
+    const evergreen = new MontaniumRepository(true);
+    const january = new Date(OFFER_END + DAY);
+    await evergreen.anchor(lead, 'pdf', january);
+    await evergreen.anchor(lead, 'join', january);
+    const result = await pool.query(
+      'SELECT touch FROM montanium_v10_delivery WHERE telegram_id=$1 ORDER BY touch',
+      [lead.uid]
+    );
+    expect(result.rows.map(row => row.touch)).toEqual(['D1', 'D2', 'D3', 'J1']);
+  });
+
   beforeAll(() => {
     if (process.env.NODE_ENV !== 'test' || !process.env.DB_NAME?.endsWith('_test')) {
       throw new Error('Tests require a disposable database');
